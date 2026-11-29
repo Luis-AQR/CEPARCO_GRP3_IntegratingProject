@@ -186,20 +186,51 @@ The four small inputs, the custom-scoring cases and the full `check_cuda_week11.
 
 ### Reproducing the Week 11 checks
 
-On Colab (official results), open `colab/SW_Week11_CUDA.ipynb`, or from `smith-waterman/`:
+On Colab (official results), open `colab/SW_Week11_CUDA.ipynb`, select a GPU runtime, and run the
+cells in order. The notebook finds the project folder automatically, builds both programs, runs
+the correctness checks, exercises the length-limit error path, and saves the output to
+`results/week11_cuda_vs_c.txt`.
+
+For a local Linux/Colab shell, from the repository root:
 
 ```bash
+cd smith-waterman
+mkdir -p bin
 gcc -std=c99 -O2 -Wall -Wextra -o bin/sw_seq c/sw_seq.c
 nvcc -O3 -o bin/sw_cuda cuda/sw_cuda.cu
 python3 scripts/check_cuda_week11.py          # add --all to compare bench_5000 with Python
 ```
 
-On a Windows machine with an NVIDIA GPU (development only), from the x64 Native Tools prompt:
+The expected final line is `All CUDA results match the C baseline and the reference.` `--all`
+also checks `bench_5000` against the Python traceback.
+
+On a Windows machine with an NVIDIA GPU (development only), open an x64 Native Tools prompt,
+change to `smith-waterman/`, and build the two executables:
 
 ```bat
+mkdir bin
+cl /nologo /O2 /W4 /Fobin\ /Febin\sw_seq.exe c\sw_seq.c
 nvcc -O3 -o bin\sw_cuda.exe cuda\sw_cuda.cu
 python scripts\check_cuda_week11.py
 ```
+
+With MinGW-w64 instead of MSVC, build the C baseline with
+`gcc -std=c99 -O2 -Wall -Wextra -o bin\sw_seq.exe c\sw_seq.c`.
+The comparison script finds `bin\sw_seq.exe` and `bin\sw_cuda.exe` automatically; use
+`--c-exe PATH` or `--cuda-exe PATH` to select executables in another location.
+
+To inspect one CUDA alignment directly:
+
+```bash
+./bin/sw_cuda data/test_gap.fasta
+./bin/sw_cuda data/bench_1000.fasta --no-matrix
+./bin/sw_cuda data/bench_1000.fasta --no-matrix --time --repeat 10
+```
+
+The CUDA and C executables accept the same `--no-matrix`, `--no-traceback`, `--match`,
+`--mismatch`, `--gap`, `--time`, `--repeat`, `--warmup`, and `--csv` options. For a
+correctness-only run, keep `--no-matrix` for the benchmark inputs to avoid printing the full
+matrix.
 
 ---
 
