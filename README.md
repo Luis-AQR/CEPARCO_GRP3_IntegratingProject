@@ -194,7 +194,7 @@ the correctness checks, exercises the length-limit error path, and saves the out
 For a local Linux/Colab shell, from the repository root:
 
 ```bash
-cd smith-waterman
+cd /content/sw_repo/smith-waterman
 mkdir -p bin
 gcc -std=c99 -O2 -Wall -Wextra -o bin/sw_seq c/sw_seq.c
 nvcc -O3 -o bin/sw_cuda cuda/sw_cuda.cu
