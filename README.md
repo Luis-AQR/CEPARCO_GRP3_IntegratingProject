@@ -106,7 +106,7 @@ passage or an unrecognised malware variant.
 | **8** | Sequential C: input reading, matrix filling, score tracking | **Done** (see *Week 8 report*) - C output matches the Python reference on all 6 inputs checked |
 | 9 | C traceback; record baseline execution times | **Done** - C traceback verified against the Python reference; baseline times recorded on Colab (T4 session, 13 Nov 2026), and the Colab correctness and sanitizer checks passed (see *Week 9 report*) |
 | 10 | Mid-project demo: C baseline + working CUDA matrix filling | Working CUDA matrix fill **done** - the team's Colab run of `sw_cuda` reproduces the C score, cell, range, counts and checksum on all three benchmarks (recorded in the *Week 11 report*; no separate Week 10 report was written) |
-| 11 | CUDA traceback and alignment reconstruction; compare with C | **Code and checks ready; Colab confirmation pending** - most of the milestone was already implemented in Weeks 8-10 (see *Week 11 report*); Week 11 added the C-vs-CUDA comparison script, CUDA error checks and the Week 11 notebook |
+| 11 | CUDA traceback and alignment reconstruction; compare with C | **Done** - Colab run confirmed (30 Nov 2026, Tesla T4) and recorded in `results/week11_cuda_vs_c.txt`: all 7 default and 4 custom-scoring comparisons passed, the 46,000-base limit failed with exit code 1, and `compute-sanitizer` reported 0 errors / 0 hazards (see *Week 11 report*) |
 | **12** | Larger inputs, `nsys` profiling, speedup; tiled wavefront if launch overhead is high | **Code and Colab workflow implemented; Colab measurements pending** - 32 x 32 tiled wavefront (default) and the original anti-diagonal kernel, `--csv` timing, 15k / 20k inputs, paired `run_week12.py` and the Week 12 notebook are in place; no timings or `nsys` profiles are recorded yet (see *Week 12 report*) |
 | 13 | Documentation and demo | Not started |
 
@@ -158,7 +158,7 @@ Pending the Colab run of `SW_Week12_Performance.ipynb`. The table below is to be
 
 * No Colab timings, speedups or `nsys` profiles have been recorded, so it is not yet known whether the tiled wavefront is faster than the anti-diagonal kernel, or whether launch overhead is the bottleneck.
 * The tiled kernel has no recorded GPU run yet. Its correctness is checked by the notebook (the Week 11 comparison runs the default kernel, which is now `tiled`, and `run_week12.py` checks both kernels against C on all five inputs), but those checks have not been run on Colab.
-* `compute-sanitizer` has not been run on either kernel (optional notebook cell in the Week 11 notebook).
+* `compute-sanitizer` passed on the default tiled kernel in the Week 11 Colab run (0 errors / 0 hazards); it has not yet been run separately on `--kernel anti`.
 * The 20k input may not fit on every Colab GPU session; if it fails with the out-of-memory message, record that and report the largest size that runs.
 
 ### Open items
@@ -194,7 +194,7 @@ One CUDA run with either kernel and per-run CSV output:
 
 ---
 
-## Week 11 report (code and checks ready; Colab confirmation pending)
+## Week 11 report (completed)
 
 **Milestone:** Add traceback and alignment reconstruction to the CUDA version; compare its output with the C version.
 **Deliverable:** CUDA program that outputs the full alignment, with a correctness comparison against C (`cuda/sw_cuda.cu`, `scripts/check_cuda_week11.py`, `results/week11_cuda_vs_c.txt`).
@@ -231,15 +231,25 @@ What was still missing, and is the actual Week 11 work, was a repeatable, script
 
 ### Results
 
-Scoring +1 / -1 / -2. Values printed by the CUDA program in the team's Colab run (`sw_cuda --time --repeat 10`); each equals the C result of Week 9.
+**Colab environment** (recorded in `results/week11_cuda_vs_c.txt`): 30 Nov 2026; Tesla T4 (15360 MiB), driver 580.82.07, CUDA 13.0 (`nvcc` V13.0.88), `gcc 13.3.0`, Python 3.13.16.
+
+Scoring +1 / -1 / -2. Every CUDA run reproduces the Week 9 C baseline (`C = CUDA = Python` on the four small tests, `bench_1000` and `bench_5000`; `C = CUDA` on `bench_10000`):
 
 | File | Max score at cell | Range | Alignment | Re-score | Checksum | Same as C |
 |------|-------------------|-------|-----------|----------|----------|-----------|
+| `test_paper` | 3 at H(4,5) | a[2..4], b[3..5] | `GCT` / `GCT` | 3 OK | 8 | yes |
+| `test_identical` | 8 at H(8,8) | a[1..8], b[1..8] | whole 8-mers | 8 OK | 100 | yes |
+| `test_nomatch` | 0, no cell | n/a | "No local alignment", traceback skipped | n/a | 0 | yes |
+| `test_gap` | 10 at H(12,13) | a[1..12], b[1..13] | `ACGTCA-TGCATG` / `ACGTCACTGCATG` | 10 OK | 222 | yes |
 | `bench_1000` | 160 at H(784,995) | a[566..784], b[776..995] | length 225 (198 matches, 16 mismatches, 11 gaps) | 160 OK | 1,563,453 | yes |
 | `bench_5000` | 805 at H(2313,1448) | a[1298..2313], b[439..1448] | length 1043 (954 matches, 29 mismatches, 60 gaps) | 805 OK | 1,445,075,095 | yes |
 | `bench_10000` | 1536 at H(5403,9807) | a[3387..5403], b[7808..9807] | length 2069 (1863 matches, 85 mismatches, 121 gaps) | 1536 OK | 1,009,197,635 | yes |
 
-The four small inputs, the custom-scoring cases and the full `check_cuda_week11.py --all` run are pending the Colab run (see *Open items*). The values to reproduce for the small inputs are those of the Week 9 table.
+Additional checks recorded in `results/week11_cuda_vs_c.txt`:
+
+* **Custom scoring:** All four overrides (`test_paper` +2/-3/-1, `test_gap` +2/-1/-3, `test_identical` +3/-1/-2, `bench_1000` +3/-2/-1) passed (`C = CUDA = Python`).
+* **Length-limit error path:** An input exceeding the 46,000-base limit was rejected with exit code `1` by both `sw_cuda` and `sw_seq`.
+* **Sanitizer:** `compute-sanitizer` passed with `0 errors` (`memcheck`) and `0 hazards` (`racecheck`).
 
 ### Technical decisions
 
@@ -251,13 +261,13 @@ The four small inputs, the custom-scoring cases and the full `check_cuda_week11.
 
 ### Limitations / not yet done
 
-* `compute-sanitizer` has not been run yet (optional notebook cell).
-* The Colab run of the Week 11 comparison is still pending for the four small inputs, the custom-scoring cases and the full `--all` run. `check_cuda_week11.py` runs `sw_cuda` with its default kernel, which since Week 12 is the tiled wavefront, so a Week 11 run on the current code also checks the tiled kernel. The anti-diagonal kernel was confirmed only by the earlier Colab run on the three benchmarks above and, from Week 12 on, by `run_week12.py` (`--kernel anti`).
+* `bench_10000` is compared against C only (pure Python is too slow for a 10,000 x 10,000 reference run), and cell-by-cell printed matrix comparison applies only to inputs up to 40 x 40.
+* Timing and speedup comparisons against the C baseline remain in Week 12 (`SW_Week12_Performance.ipynb`), where C and CUDA are timed in the same session.
 
 ### Open items
 
-- [ ] Colab run of `SW_Week11_CUDA.ipynb` (GPU runtime, one session). Expected: `check_cuda_week11.py --all` ends with `All CUDA results match the C baseline and the reference.`; the length-limit check prints the error and exit code 1; the optional sanitizer lines report 0 errors / 0 hazards. Record the GPU, driver and `nvcc` version shown by the first cell.
-- [ ] Commit `cuda/sw_cuda.cu` (Week 11 version), `scripts/check_cuda_week11.py`, `colab/SW_Week11_CUDA.ipynb` and, after the Colab run, `results/week11_cuda_vs_c.txt`.
+- [x] Colab run of `SW_Week11_CUDA.ipynb` (30 Nov 2026; Tesla T4 15360 MiB, driver 580.82.07, CUDA 13.0 / `nvcc` V13.0.88, `gcc 13.3.0`, Python 3.13.16): `check_cuda_week11.py --all` passed all 7 default and 4 custom-scoring cases, the 46,000-base length limit exited with code 1 on both binaries, and `compute-sanitizer` reported 0 errors (`memcheck`) and 0 hazards (`racecheck`).
+- [ ] Commit `cuda/sw_cuda.cu` (Week 11 version), `scripts/check_cuda_week11.py`, `colab/SW_Week11_CUDA.ipynb` and `results/week11_cuda_vs_c.txt`.
 - [ ] Merge the Week 11 branch into `main`.
 
 ### Reproducing the Week 11 checks
