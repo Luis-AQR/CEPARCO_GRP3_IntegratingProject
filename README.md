@@ -595,7 +595,7 @@ smith-waterman/             implementation repository with C, CUDA, inputs and s
   colab/SW_Week11_CUDA.ipynb        Week 11 comparison workflow
   colab/SW_Week12_Performance.ipynb larger inputs, same-session timings, and Nsight Systems workflow
   data/                     test inputs plus reproducible 1k / 5k / 10k / 15k / 20k benchmarks
-  results/                  benchmark output (Week 9 recorded; Week 11 and Week 12 output pending the Colab runs)
+  results/                  benchmark output (Week 9 and 11 recorded); Week 12 output pending the Colab runs)
 ```
 
 ## Reproducing the Week 7 checks
