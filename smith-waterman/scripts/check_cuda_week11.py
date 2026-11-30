@@ -44,10 +44,7 @@ PYTHON_FAST = ["test_paper", "test_identical", "test_nomatch", "test_gap", "benc
 CUSTOM_CASES = [("test_paper", 2, 3, 1), ("test_gap", 2, 1, 3),
                 ("test_identical", 3, 1, 2), ("bench_1000", 3, 2, 1)]
 
-
-# --------------------------------------------------------------------------------------
 # locating and running the programs
-# --------------------------------------------------------------------------------------
 def find_exe(explicit, stem, label):
     candidates = [explicit] if explicit else [
         os.path.join(ROOT, "bin", stem + ".exe"),
@@ -109,10 +106,7 @@ def run_program(exe, name, scoring):
     info["stderr"] = proc.stderr.strip()
     return info
 
-
-# --------------------------------------------------------------------------------------
 # checks
-# --------------------------------------------------------------------------------------
 def rescore(al_a, al_b, m, mu, d):
     """Score an alignment from the two aligned strings only."""
     if len(al_a) != len(al_b):

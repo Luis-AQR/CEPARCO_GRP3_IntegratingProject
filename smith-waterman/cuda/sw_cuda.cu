@@ -170,7 +170,7 @@ fail:
     return -1;
 }
 
-// --- CUDA Kernels ---
+// CUDA Kernels
 // Computes a single anti-diagonal (wavefront) of the scoring matrix in parallel.
 __global__ void fill_diag(const char *a, const char *b, int N, int d, int i_min, int count,
                           int *H, int match, int mismatch, int gap)
@@ -260,7 +260,7 @@ __global__ void reduce_best(const int *H, size_t cells, unsigned long long *best
     if (threadIdx.x == 0) { atomicMax(best_key, s_key[0]); atomicAdd(sum, s_sum[0]); }
 }
 
-// --- GPU Execution Wrapper ---
+// GPU Execution Wrapper
 // Manages device memory, executes kernel launches, and retrieves final results to the host.
 static FillResult fill_matrix_cuda(const char *a, int M, const char *b, int N, int *h_H,
                                    Scoring sc, KernelMode mode, RunTime *timing) {
@@ -375,7 +375,7 @@ static FillResult fill_matrix_cuda(const char *a, int M, const char *b, int N, i
     return r;
 }
 
-// --- Independent Host Traceback and Printing ---
+// Independent Host Traceback and Printing
 // From sw_seq.c: Frees the traceback buffers
 static void free_alignment(Alignment *al) {
     free(al->buf_a); free(al->buf_b);
