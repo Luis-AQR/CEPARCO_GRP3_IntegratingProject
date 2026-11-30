@@ -611,7 +611,7 @@ Expected score matrix for `test_paper.fasta`:
 * **Colab GPU varies** between sessions (usually a T4). The GPU model is recorded with every set of timings, and all final timings come from a single session so C and CUDA run on the same machine.
 * **Memory:** the full matrix is stored for traceback (about 380 MB at 10,000 x 10,000), so larger inputs are limited by GPU memory.
 * **Baseline is correct and timed.** The C score/cell results are verified (Week 8) and the baseline times were recorded on Colab in Week 9 (see the Week 9 report).
-* **Colab speedup and Nsight results are pending.** The original anti-diagonal kernel and 32 x 32 tiled wavefront are both available; the paired Week 12 notebook records the hardware-specific measurements without hard-coding estimates. Optimised GPU implementations [3][5] are context, while the goal is a correct measured C-versus-CUDA comparison.
+* **Colab speedup and Nsight results recorded (Week 12).** Both `anti` and 32 x 32 `tiled` kernels were timed and profiled in a single Tesla T4 Colab session (`results/week12/`), confirming up to `10.20x` fill speedup and `1.32x` end-to-end speedup over sequential C.
 
 ## Repository contents (Week 12 implementation)
 
@@ -624,7 +624,7 @@ smith-waterman/             implementation repository with C, CUDA, inputs and s
   colab/SW_Week11_CUDA.ipynb        Week 11 comparison workflow
   colab/SW_Week12_Performance.ipynb larger inputs, same-session timings, and Nsight Systems workflow
   data/                     test inputs plus reproducible 1k / 5k / 10k / 15k / 20k benchmarks
-  results/                  benchmark output (Week 9 and 11 recorded); Week 12 output pending the Colab runs)
+  results/                  recorded benchmark outputs (Week 9 baseline, Week 11 correctness, and Week 12 timings + nsys profiles)
 ```
 
 ## Reproducing the Week 7 checks
