@@ -363,7 +363,8 @@ static FillResult fill_matrix_cuda(const char *a, int M, const char *b, int N, i
     FillResult r;
     r.score = (int)(h_best_key >> 32);
     if (r.score > 0) {
-        size_t k = (size_t)(~((unsigned int)(h_best_key & 0xFFFFFFFF)));
+        unsigned int complement = (unsigned int)(h_best_key & 0xFFFFFFFFULL) ^ UINT_MAX;
+        size_t k = (size_t)complement;
         r.i = (int)(k / (N + 1));
         r.j = (int)(k % (N + 1));
     } else {
