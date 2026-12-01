@@ -112,6 +112,238 @@ passage or an unrecognised malware variant.
 
 ---
 
+## Using the code
+
+This part describes the code as it is now. The weekly reports below record how it got there.
+
+### Repository contents
+
+```
+README.md                        this file (the only README with content; smith-waterman/README.md points here)
+proposal/                        project proposal (PDF) and pitch video
+[CEPARCO] Group 3 Mid-project demo.mp4 / .pdf   mid-project demo video and slides (Week 10)
+smith-waterman/
+  c/sw_seq.c                     sequential C baseline (Week 8: input, matrix fill, score tracking; Week 9: traceback, re-score, timing)
+  cuda/sw_cuda.cu                CUDA version (Week 10: anti-diagonal fill; Week 11: CPU traceback, CUDA error checks;
+                                 Week 12: 32 x 32 tiled wavefront (default), --kernel, detailed CSV timing)
+  cuda/sw_cuda.ipynb             Week 10 Colab notebook with the original matrix-fill-only CUDA program (superseded by sw_cuda.cu)
+  data/test_*.fasta              four hand-checkable inputs
+  data/bench_*.fasta             benchmarks: 1,000 / 5,000 / 10,000 / 15,000 / 20,000 bases (seed 1)
+  scripts/gen_sequences.py       reproducible generator for the benchmark inputs
+  scripts/check_expected.py      independent Python reference; checks the expected results of the test inputs
+  scripts/check_c_week8.py       C vs Python: score, cell, matrix
+  scripts/check_c_week9.py       C vs Python: alignment, ranges, re-score
+  scripts/check_cuda_week11.py   CUDA vs C vs Python: full alignment, checksum, custom scoring
+  scripts/run_baseline.py        C baseline timings -> results/week9_baseline.csv / .md
+  scripts/run_week12.py          paired C/CUDA timings and speedups -> results/week12/week12_cuda.csv / .md
+  colab/SW_Week7_Setup.ipynb     GPU / nvcc check, clone, input validation
+  colab/SW_Week9_Timing.ipynb    C checks, sanitizers, baseline timings
+  colab/SW_Week11_CUDA.ipynb     C vs CUDA comparison, length limit, compute-sanitizer
+  colab/SW_Week12_Performance.ipynb  paired timings on 1k-20k, Nsight Systems profiles
+  results/week9_baseline.*       Week 9 C baseline (13 Nov 2026)
+  results/week11_cuda_vs_c.txt   Week 11 comparison output (30 Nov 2026)
+  results/week12/                Week 12 timings, session baseline and nsys profiles (1 Dec 2026)
+  bin/                           compiled sw_seq / sw_cuda (created by the build; do not commit)
+```
+
+### Scoring parameters and conventions
+
+Linear gap penalty, exactly Eq. 1 and Eq. 2 of the proposal, with the standard recurrence [1]
+`H(i,j) = max(0, H(i-1,j-1)+s, H(i-1,j)-d, H(i,j-1)-d)`:
+
+| Parameter | Value |
+|-----------|-------|
+| match, *m* | +1 |
+| mismatch, *mu* | -1 |
+| gap, *d* | -2 (once per gap column) |
+
+These are the values of the proposal's worked example (Section III), so the demo can reproduce that example exactly.
+Run time does not depend on them, so they are not a performance variable. Both programs accept `--match N`,
+`--mismatch N` and `--gap N` (positive integers) to change them at run time; the defaults are used for every
+documented result and check unless stated otherwise.
+
+Conventions shared by the C and CUDA programs, so their outputs can be compared:
+
+* **Matrix:** `(M+1) x (N+1)`, sequence *a* (length M) down the rows, sequence *b* (length N) across the columns; row 0 and column 0 are 0.
+* **Best cell:** the *first* cell in row-major order holding the maximum score.
+* **Traceback:** start at the best cell, stop at a 0; at each cell try diagonal, then up (gap in *b*), then left (gap in *a*), the order of the proposal's pseudocode.
+* **Several optimal alignments** can exist, so a result is judged by score, coordinates and by re-scoring the reconstructed alignment (proposal Section IV), not by string equality alone.
+* **Integers:** 32-bit scores; the full matrix is kept for the traceback, so a 10,000 x 10,000 input needs about 381 MiB (400 MB), and 20,000 x 20,000 about 1.49 GiB, on the host and again on the GPU.
+* **Input:** a FASTA file with **exactly two** records. Sequence 1 runs down the rows, sequence 2 across the columns. Letters only (case-insensitive); multi-line records, blank lines and CRLF line endings are fine. Sequences longer than 46,000 are rejected.
+
+### Test sequences and expected results
+
+Expected values for the four small inputs were derived by hand from the recurrence and are re-checked by
+`scripts/check_expected.py`.
+
+| File | Purpose | Expected (+1 / -1 / -2) |
+|------|---------|-------------------------|
+| `test_paper.fasta` | the proposal's worked example, `AGCT` (rows) vs `ATGCT` (columns) | score **3** at H(4,5); `GCT` / `GCT`; a[2..4], b[3..5] |
+| `test_identical.fasta` | identical 8-mers | score **8** at H(8,8); whole sequences align |
+| `test_nomatch.fasta` | `AAAAAAAA` vs `CCCCCCCC` | score **0**; no local alignment |
+| `test_gap.fasta` | `ACGTCATGCATG` vs the same with one extra `C` | score **10** at H(12,13); `ACGTCA-TGCATG` / `ACGTCACTGCATG` (12 matches, 1 gap) |
+| `bench_1000/5000/10000.fasta` | random DNA with a planted, mutated shared region (20% of the length, 10% mutations); sizes from the proposal | scored by the C baseline (*Week 8 report*, *Week 9 report*) |
+| `bench_15000/20000.fasta` | same generator and seed, added in Week 12 | score 2365 / 3174 (*Week 12 report*) |
+
+Expected score matrix for `test_paper.fasta` (H(4,2) = 1 corrects Figure 7 of the proposal; see the *Week 7 report*):
+
+```
+        0  1  2  3  4  5
+           A  T  G  C  T
+  0     0  0  0  0  0  0
+  1 A   0  1  0  0  0  0
+  2 G   0  0  0  1  0  0
+  3 C   0  0  0  0  2  0
+  4 T   0  0  1  0  0  3
+```
+
+### What the programs do
+
+* **`sw_seq` (C).** Reads the FASTA pair and rejects non-letters, missing or extra records and empty sequences. Fills the matrix row by row and tracks the first maximum ("no local alignment" if every cell is 0). Prints the matrix for inputs up to 40 x 40, then `Max score`, `Max cell` and a checksum (the sum of all cells, so large matrices can be compared without printing them). Then it traces back, prints the alignment (length, matches / mismatches / gaps, 1-based ranges, 60-column blocks) and re-scores it independently of the matrix (`Re-score : <n> (OK)`, exit code 1 if it differs).
+* **`sw_cuda` (CUDA).** Same input, options and output format. Fills the matrix on the GPU with either the 32 x 32 tiled wavefront (`fill_tile_wave`, default: one launch per tile anti-diagonal, one 32-thread block per tile) or the original one-launch-per-anti-diagonal kernel (`fill_diag`, `--kernel anti`). `reduce_best` finds the best score and cell (score and complement of the cell index packed in one 64-bit key, `atomicMax`) and the checksum (`atomicAdd`). The matrix is copied back and the traceback and re-score run on the CPU (proposal Section IV). Every CUDA call is checked, so a failure such as running out of GPU memory stops with a message and exit code 1.
+
+### Command-line options
+
+| Option | `sw_seq` | `sw_cuda` | Meaning |
+|--------|:--------:|:---------:|---------|
+| `--no-matrix` | ✓ | ✓ | don't print the matrix (it is only printed for inputs up to 40 x 40) |
+| `--no-traceback` | ✓ | ✓ | skip the traceback (Week 8 output) |
+| `--match N`, `--mismatch N`, `--gap N` | ✓ | ✓ | scoring override (positive integers; defaults 1 / 1 / 2) |
+| `--time` | ✓ | ✓ | print the time breakdown of one run |
+| `--repeat N` | ✓ | ✓ | N timed runs; print min / median / mean |
+| `--warmup` | ✓ | ✓ | add an extra run 0 that is left out of the statistics |
+| `--csv` | ✓ | ✓ | also print machine-readable `CSV,...` lines, one per run |
+| `--kernel tiled\|anti` | | ✓ | fill kernel (default `tiled`) |
+| `--help` | | ✓ | usage |
+
+Use the optimised builds below for anything timed.
+
+### Build, run and check
+
+**On Colab (official results).** All reported timings come from Colab, with C and CUDA timed in the same session.
+
+1. Open the notebook and choose *Runtime -> Change runtime type -> GPU* (usually a T4; the GPU is recorded by the first cell).
+2. In the clone cell, set `REPO_URL` and `BRANCH` (normally `main`).
+3. Run all cells top to bottom in one session.
+4. Download the results zip from the last cell and commit its files under `smith-waterman/results/` at the paths below. Do not commit results from a session that was not on Colab.
+
+| Notebook | What it does | Writes |
+|----------|--------------|--------|
+| `colab/SW_Week7_Setup.ipynb` | GPU / `nvcc` check, CUDA smoke test, clone, input validation | n/a |
+| `colab/SW_Week9_Timing.ipynb` | C build, Week 7-9 checks, AddressSanitizer / UBSan run, C baseline timings | `results/week9_baseline.csv` / `.md` |
+| `colab/SW_Week11_CUDA.ipynb` | C and CUDA build, C vs CUDA vs Python comparison, length-limit check, `compute-sanitizer` | `results/week11_cuda_vs_c.txt` |
+| `colab/SW_Week12_Performance.ipynb` | Week 7-11 checks, same-session C baseline, 15k / 20k inputs, paired timings, `nsys` profiles | `results/week12/` |
+
+**From a shell (Colab terminal, Linux or WSL with an NVIDIA GPU).** From `smith-waterman/` (on Colab, `cd /content/sw_repo/smith-waterman`):
+
+```bash
+mkdir -p bin
+gcc -std=c99 -O2 -Wall -Wextra -o bin/sw_seq c/sw_seq.c
+nvcc -O3 -lineinfo -o bin/sw_cuda cuda/sw_cuda.cu
+
+python3 scripts/check_expected.py            # All checks passed.
+python3 scripts/check_c_week8.py --all       # All C results match the reference.
+python3 scripts/check_c_week9.py --all       # All C results match the reference.
+python3 scripts/check_cuda_week11.py --all   # All CUDA results match the C baseline and the reference.
+
+python3 scripts/run_baseline.py --exe bin/sw_seq                       # C baseline -> results/week9_baseline.csv / .md
+python3 scripts/run_week12.py --repeat 3 --out-dir results/week12       # paired C/CUDA timings -> results/week12/week12_cuda.csv / .md
+```
+
+`--all` adds `bench_5000` to the Python comparisons. Every check exits with 1 and marks the input with `FAIL`
+if anything differs. `run_week12.py` stops with an error if any paired C/CUDA run differs in score, best cell
+or checksum.
+
+Single runs:
+
+```bash
+./bin/sw_cuda data/test_gap.fasta                                     # full output, matrix included
+./bin/sw_cuda data/bench_1000.fasta --no-matrix --time --repeat 10
+./bin/sw_cuda data/bench_10000.fasta --no-matrix --kernel tiled --time --repeat 10 --csv
+./bin/sw_cuda data/bench_10000.fasta --no-matrix --kernel anti  --time --repeat 10 --csv
+```
+
+Profiling (as in the Week 12 notebook; kept separate from the timing runs because instrumentation adds overhead):
+
+```bash
+mkdir -p results/week12/nsys
+nsys profile --force-overwrite=true --trace=cuda,nvtx,osrt --stats=true -o results/week12/nsys/tiled_10000 \
+    ./bin/sw_cuda data/bench_10000.fasta --no-matrix --no-traceback --kernel tiled
+nsys stats --force-export=true --report cuda_api_sum,cuda_gpu_kern_sum results/week12/nsys/tiled_10000.nsys-rep
+```
+
+**On Windows (development only; not used for reported timings).** From `smith-waterman/`, in an *x64 Native Tools
+Command Prompt for VS* for MSVC / `nvcc`:
+
+```bat
+mkdir bin
+gcc -std=c99 -O2 -Wall -Wextra -o bin\sw_seq.exe c\sw_seq.c         :: MinGW-w64
+cl /nologo /O2 /W4 /Fobin\ /Febin\sw_seq.exe c\sw_seq.c             :: or MSVC
+nvcc -O3 -o bin\sw_cuda.exe cuda\sw_cuda.cu                         :: needs an NVIDIA GPU + CUDA Toolkit
+python scripts\check_expected.py
+python scripts\check_c_week8.py
+python scripts\check_c_week9.py
+python scripts\check_cuda_week11.py
+bin\sw_seq.exe data\bench_1000.fasta --no-matrix --repeat 5 --warmup --csv
+```
+
+The check scripts find `bin\sw_seq(.exe)` and `bin\sw_cuda(.exe)` automatically; use `--exe PATH`
+(`check_c_week8.py`, `check_c_week9.py`, `run_baseline.py`) or `--c-exe PATH` / `--cuda-exe PATH`
+(`check_cuda_week11.py`) for executables elsewhere. Use `python3` instead of `python` if that is what your
+machine has.
+
+**Regenerating the benchmark inputs.** All benchmark files come from one generator with seed 1, and the
+committed files are byte-identical to its output:
+
+```bash
+python3 scripts/gen_sequences.py --length 10000 --seed 1 --out /tmp/b10k.fasta
+cmp /tmp/b10k.fasta data/bench_10000.fasta && echo identical      # Windows: fc b10k.fasta data\bench_10000.fasta
+```
+
+Use `--length 1000`, `5000`, `15000` or `20000` for the others.
+
+### Expected output
+
+`python3 scripts/check_cuda_week11.py --all` (the Colab run of 30 Nov 2026, `results/week11_cuda_vs_c.txt`):
+
+```
+Default scoring (+1 / -1 / -2): C vs CUDA on every input, CUDA vs Python where it is fast
+  ok   test_paper       score 3 at (4, 5)  len 3 range (2, 4, 3, 5)  C = CUDA = Python  (matrix compared)
+  ok   test_identical   score 8 at (8, 8)  len 8 range (1, 8, 1, 8)  C = CUDA = Python  (matrix compared)
+  ok   test_nomatch     score 0 at (0, 0)  no alignment  C = CUDA = Python  (matrix compared)
+  ok   test_gap         score 10 at (12, 13)  len 13 range (1, 12, 1, 13)  C = CUDA = Python  (matrix compared)
+  ok   bench_1000       score 160 at (784, 995)  len 225 range (566, 784, 776, 995)  C = CUDA = Python
+  ok   bench_5000       score 805 at (2313, 1448)  len 1043 range (1298, 2313, 439, 1448)  C = CUDA = Python
+  ok   bench_10000      score 1536 at (5403, 9807)  len 2069 range (3387, 5403, 7808, 9807)  C = CUDA (Python not run)
+
+Custom scoring (+match / -mismatch / -gap): C vs CUDA and Python
+  ok   test_paper       +2/-3/-1  score 7 at (4, 5)  len 5 range (1, 4, 1, 5)  C = CUDA = Python  (matrix compared)
+  ok   test_gap         +2/-1/-3  score 21 at (12, 13)  len 13 range (1, 12, 1, 13)  C = CUDA = Python  (matrix compared)
+  ok   test_identical   +3/-1/-2  score 24 at (8, 8)  len 8 range (1, 8, 1, 8)  C = CUDA = Python  (matrix compared)
+  ok   bench_1000       +3/-2/-1  score 1337 at (797, 1000)  len 1028 range (1, 797, 85, 1000)  C = CUDA = Python
+
+All CUDA results match the C baseline and the reference.
+```
+
+The end of `./bin/sw_cuda data/test_gap.fasta` (identical for `sw_seq`):
+
+```
+Max score: 10
+Max cell : H(12, 13)
+
+Alignment: length 13 (12 matches, 0 mismatches, 1 gaps)
+Range    : a[1..12], b[1..13]
+
+  a      1  ACGTCA-TGCATG
+            |||||| ||||||
+  b      1  ACGTCACTGCATG
+
+Re-score : 10 (OK)
+Checksum : 222 (sum of all matrix cells)
+```
+
+---
+
 ## Week 12 report (completed)
 
 **Milestone:** Larger inputs, `nsys` profiling and speedup; tiled wavefront if launch overhead is high.
@@ -206,23 +438,7 @@ Documentation and demo: finalise the README and proposal write-up with the recor
 
 ### Reproducing the Week 12 results
 
-Open `colab/SW_Week12_Performance.ipynb`, select a GPU runtime, set `REPO_URL` and `BRANCH`, and run the cells in order in one session. From a shell in `smith-waterman/` on a machine with an NVIDIA GPU:
-
-```bash
-mkdir -p bin results/week12
-gcc -std=c99 -O2 -Wall -Wextra -o bin/sw_seq c/sw_seq.c
-nvcc -O3 -lineinfo -o bin/sw_cuda cuda/sw_cuda.cu
-python3 scripts/gen_sequences.py --length 15000 --seed 1 --out data/bench_15000.fasta
-python3 scripts/gen_sequences.py --length 20000 --seed 1 --out data/bench_20000.fasta
-python3 scripts/run_week12.py --repeat 3 --out-dir results/week12
-```
-
-One CUDA run with either kernel and per-run CSV output:
-
-```bash
-./bin/sw_cuda data/bench_10000.fasta --no-matrix --kernel tiled --time --repeat 10 --csv
-./bin/sw_cuda data/bench_10000.fasta --no-matrix --kernel anti  --time --repeat 10 --csv
-```
+Run `colab/SW_Week12_Performance.ipynb`, or `run_week12.py` and the `nsys` commands from a shell; see *Build, run and check*.
 
 ---
 
@@ -304,51 +520,7 @@ Additional checks recorded in `results/week11_cuda_vs_c.txt`:
 
 ### Reproducing the Week 11 checks
 
-On Colab (official results), open `colab/SW_Week11_CUDA.ipynb`, select a GPU runtime, and run the
-cells in order. The notebook finds the project folder automatically, builds both programs, runs
-the correctness checks, exercises the length-limit error path, and saves the output to
-`results/week11_cuda_vs_c.txt`.
-
-For a local Linux/Colab shell, from the repository root:
-
-```bash
-cd /content/sw_repo/smith-waterman
-mkdir -p bin
-gcc -std=c99 -O2 -Wall -Wextra -o bin/sw_seq c/sw_seq.c
-nvcc -O3 -o bin/sw_cuda cuda/sw_cuda.cu
-python3 scripts/check_cuda_week11.py          # add --all to compare bench_5000 with Python
-```
-
-The expected final line is `All CUDA results match the C baseline and the reference.` `--all`
-also checks `bench_5000` against the Python traceback.
-
-On a Windows machine with an NVIDIA GPU (development only), open an x64 Native Tools prompt,
-change to `smith-waterman/`, and build the two executables:
-
-```bat
-mkdir bin
-cl /nologo /O2 /W4 /Fobin\ /Febin\sw_seq.exe c\sw_seq.c
-nvcc -O3 -o bin\sw_cuda.exe cuda\sw_cuda.cu
-python scripts\check_cuda_week11.py
-```
-
-With MinGW-w64 instead of MSVC, build the C baseline with
-`gcc -std=c99 -O2 -Wall -Wextra -o bin\sw_seq.exe c\sw_seq.c`.
-The comparison script finds `bin\sw_seq.exe` and `bin\sw_cuda.exe` automatically; use
-`--c-exe PATH` or `--cuda-exe PATH` to select executables in another location.
-
-To inspect one CUDA alignment directly:
-
-```bash
-./bin/sw_cuda data/test_gap.fasta
-./bin/sw_cuda data/bench_1000.fasta --no-matrix
-./bin/sw_cuda data/bench_1000.fasta --no-matrix --time --repeat 10
-```
-
-The CUDA and C executables accept the same `--no-matrix`, `--no-traceback`, `--match`,
-`--mismatch`, `--gap`, `--time`, `--repeat`, `--warmup`, and `--csv` options. For a
-correctness-only run, keep `--no-matrix` for the benchmark inputs to avoid printing the full
-matrix.
+Run `colab/SW_Week11_CUDA.ipynb`, or `python3 scripts/check_cuda_week11.py --all` from a shell; see *Build, run and check* and, for the expected output, *Expected output*.
 
 ---
 
@@ -432,20 +604,7 @@ Fill-only runs (`--no-traceback`): fill 0.0019 / 0.0508 / 0.1980 s and total 0.0
 
 ### Reproducing the Week 9 checks
 
-From `smith-waterman/`, after building `bin\sw_seq.exe` as in the Week 8 section:
-
-```bat
-bin\sw_seq.exe data\test_gap.fasta --no-matrix       :: alignment, ranges, Re-score line
-python scripts\check_c_week9.py                       :: C traceback vs Python (add --all for bench_5000)
-bin\sw_seq.exe data\bench_1000.fasta --no-matrix --repeat 5 --warmup --csv   :: timing (development only)
-```
-
-On Colab (official timings), open `colab/SW_Week9_Timing.ipynb`, or from `smith-waterman/`:
-
-```bash
-gcc -std=c99 -O2 -Wall -Wextra -o bin/sw_seq c/sw_seq.c
-python3 scripts/run_baseline.py --exe bin/sw_seq      # writes results/week9_baseline.csv / .md
-```
+Run `colab/SW_Week9_Timing.ipynb`, or `check_c_week9.py --all` and `run_baseline.py` from a shell; see *Build, run and check*.
 
 ---
 
@@ -478,8 +637,8 @@ Scoring +1 / -1 / -2. Every row below was produced by `sw_seq`; "Python" is the 
 | `bench_5000` | 5,000 x 5,000 | 95.4 MB | **805** at H(2313,1448) | 805 at (2313,1448) | yes |
 | `bench_10000` | 10,000 x 10,000 | 381.5 MB | **1536** at H(5403,9807) | not run (pure Python is too slow) | C only |
 
-The `test_paper` matrix printed by the C program is identical to the expected matrix in the
-*Test sequences* section below, including H(4,2) = 1.
+The `test_paper` matrix printed by the C program is identical to the expected matrix under
+*Test sequences and expected results* (in *Using the code*), including H(4,2) = 1.
 
 These scores and cells are the values the CUDA version must reproduce in Week 10-11. No timings
 were recorded this week (planned for Week 9).
@@ -519,20 +678,7 @@ were recorded this week (planned for Week 9).
 
 ### Reproducing the Week 8 checks
 
-From `smith-waterman/`:
-
-```bat
-mkdir bin
-gcc -std=c99 -O2 -Wall -Wextra -o bin\sw_seq.exe c\sw_seq.c         :: MinGW-w64
-cl /nologo /O2 /W4 /Fobin\ /Febin\sw_seq.exe c\sw_seq.c             :: or MSVC (x64 Native Tools Command Prompt)
-bin\sw_seq.exe data\test_paper.fasta                 :: matrix + max score 3 at H(4, 5) + checksum
-bin\sw_seq.exe data\bench_10000.fasta --no-matrix    :: score, cell and checksum only
-python scripts\check_c_week8.py                      :: C vs Python reference (add --all for bench_5000)
-```
-
-`check_c_week8.py` looks for `bin\sw_seq.exe` (use `--exe PATH` otherwise) and should end with
-`All C results match the reference.` Options: `--no-matrix`, `--match N`, `--mismatch N`, `--gap N`
-(positive integers, defaults 1 / 1 / 2; the checks use the defaults). Do not commit `bin/`.
+Build `sw_seq` and run `check_c_week8.py --all`; see *Build, run and check*. `bin/sw_seq data/test_paper.fasta` prints the matrix shown under *Test sequences and expected results*.
 
 ---
 
@@ -553,37 +699,12 @@ python scripts\check_c_week8.py                      :: C vs Python reference (a
 | 6 | Colab notebook set up | `colab/SW_Week7_Setup.ipynb`: GPU / `nvcc` check, CUDA smoke test, clone, validation of the inputs, environment record. |
 | 7 | GitHub repository set up | Branch `build/week7-requirements` with README, sample inputs, scripts and notebook. |
 
-### Technical decisions
+### Technical decisions and test sequences
 
-* **Scoring:** the standard Smith-Waterman recurrence [1], `H(i,j) = max(0, H(i-1,j-1)+s, H(i-1,j)-d, H(i,j-1)-d)`, with `s = +1` on a match and `-1` on a mismatch, `d = 2`, and row 0 / column 0 equal to 0 (Eq. 1 and Eq. 2 of the proposal). Run time does not depend on these values, so they are not a performance variable.
-* **Matrix:** `(M+1) x (N+1)`; sequence *a* down the rows, sequence *b* across the columns.
-* **Best cell:** the *first* cell in row-major order holding the maximum score, so C and CUDA report the same cell.
-* **Traceback:** from the best cell until a 0 is reached; at each cell try diagonal, then up (gap in *b*), then left (gap in *a*), as in the proposal's pseudocode.
-* **Validity of an alignment:** several optimal alignments can exist, so results are compared by score, coordinates, and by re-scoring the reconstructed alignment (Section IV of the proposal), not by string equality alone.
-* **Data types:** 32-bit scores, full matrix kept for traceback; a 10,000 x 10,000 input needs about 380 MB.
-* **Input:** FASTA with exactly two records, letters only; sequence 1 runs down the rows.
-
-### Test sequences and expected results
-
-| File | Purpose | Expected (+1 / -1 / -2) |
-|------|---------|-------------------------|
-| `test_paper.fasta` | the proposal's worked example, `AGCT` (rows) vs `ATGCT` (columns) | score **3** at H(4,5); `GCT` / `GCT`; a[2..4], b[3..5] |
-| `test_identical.fasta` | identical 8-mers | score **8** at H(8,8); whole sequences align |
-| `test_nomatch.fasta` | `AAAAAAAA` vs `CCCCCCCC` | score **0**; no local alignment |
-| `test_gap.fasta` | `ACGTCATGCATG` vs the same with one extra `C` | score **10** at H(12,13); `ACGTCA-TGCATG` / `ACGTCACTGCATG` (12 matches, 1 gap) |
-| `bench_1000/5000/10000.fasta` | random DNA with a planted, mutated shared region (20% of the length, 10% mutations) | scored by the C baseline in Week 9 |
-
-Expected score matrix for `test_paper.fasta`:
-
-```
-        0  1  2  3  4  5
-           A  T  G  C  T
-  0     0  0  0  0  0  0
-  1 A   0  1  0  0  0  0
-  2 G   0  0  0  1  0  0
-  3 C   0  0  0  0  2  0
-  4 T   0  0  1  0  0  3
-```
+The scoring parameters, the C/CUDA comparison conventions (matrix layout, first-maximum best cell, traceback
+priority, validity by re-score, 32-bit scores, input format) and the test inputs with their expected results
+were fixed this week. They are still in force and are listed once, under *Scoring parameters and conventions*
+and *Test sequences and expected results* in *Using the code*.
 
 ### Verification
 
@@ -597,7 +718,7 @@ Expected score matrix for `test_paper.fasta`:
 
 ### Issues found and how they were resolved
 
-1. **Error in the proposal's Figure 7.** The figure shows 0 at H(4,2); the correct value is **1** (a[4] = T matches b[2] = T and H(3,1) = 0). The maximum score and the `GCT` alignment are unaffected. *Action:* correct Figures 7 and 8 in the proposal; the matrix above is the corrected one.
+1. **Error in the proposal's Figure 7.** The figure shows 0 at H(4,2); the correct value is **1** (a[4] = T matches b[2] = T and H(3,1) = 0). The maximum score and the `GCT` alignment are unaffected. *Action:* correct Figures 7 and 8 in the proposal; the matrix under *Test sequences and expected results* is the corrected one.
 2. **Colab notebook bug.** The benchmark-regeneration cell used a `for` loop with `!` shell commands; Colab did not expand the loop variable, so the generator received an empty `--length` and every file was wrongly reported as `DIFFERENT`. *Fix:* the cell is now a `%%bash` cell; all three files report `identical`.
 3. **Repository layout.** The project folder was copied into the repository as `smith-waterman/smith-waterman/`, so `scripts/check_expected.py` was not found from the clone root. *Fix:* the notebook now locates the project root automatically, and the extra level was later removed: the code now sits in a single `smith-waterman/` folder.
 
@@ -616,31 +737,11 @@ Expected score matrix for `test_paper.fasta`:
 * **Baseline is correct and timed.** The C score/cell results are verified (Week 8) and the baseline times were recorded on Colab in Week 9 (see the Week 9 report).
 * **Colab speedup and Nsight results recorded (Week 12).** Both `anti` and 32 x 32 `tiled` kernels were timed and profiled in a single Tesla T4 Colab session (`results/week12/`), confirming up to `10.20x` fill speedup and `1.32x` end-to-end speedup over sequential C.
 
-## Repository contents (Week 12 implementation)
+### Reproducing the Week 7 checks
 
-```
-smith-waterman/             implementation repository with C, CUDA, inputs and scripts
-  c/sw_seq.c                sequential C baseline (Weeks 8-9)
-  cuda/sw_cuda.cu           anti-diagonal and tiled wavefront kernels; CPU traceback; CUDA error checks; detailed CSV timing
-  scripts/check_cuda_week11.py  C vs CUDA vs Python comparison (Week 11)
-  scripts/run_week12.py     paired C/CUDA correctness, timing, and speedup summary (Week 12)
-  colab/SW_Week11_CUDA.ipynb        Week 11 comparison workflow
-  colab/SW_Week12_Performance.ipynb larger inputs, same-session timings, and Nsight Systems workflow
-  data/                     test inputs plus reproducible 1k / 5k / 10k / 15k / 20k benchmarks
-  results/                  recorded benchmark outputs (Week 9 baseline, Week 11 correctness, and Week 12 timings + nsys profiles)
-```
+Run `colab/SW_Week7_Setup.ipynb`, or `check_expected.py` and the benchmark regeneration from a shell; see *Build, run and check*.
 
-## Reproducing the Week 7 checks
-
-```bat
-python scripts\check_expected.py                       :: expect: All checks passed.
-python scripts\gen_sequences.py --length 10000 --seed 1 --out b10k.fasta
-fc b10k.fasta data\bench_10000.fasta
-del b10k.fasta
-```
-
-Or open `colab/SW_Week7_Setup.ipynb` in Google Colab with a GPU runtime and run all cells.
-The Week 8 commands are listed under *Reproducing the Week 8 checks*, the Week 9 commands under *Reproducing the Week 9 checks* the Week 11 commands under *Reproducing the Week 11 checks* and the Week 12 commands under *Reproducing the Week 12 results*.
+---
 
 ## References
 
