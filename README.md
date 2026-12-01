@@ -98,24 +98,6 @@ passage or an unrecognised malware variant.
 
 ---
 
-## Integrating Project Results: Sequential (C) vs Parallel (CUDA)
-Scoring +1/-1/-2. Warm-up excluded; values are medians in seconds. Each CUDA run was checked against C for score, best cell, and checksum.
-
-CUDA `fill` is the GPU event time for matrix kernels plus the best-cell/checksum reduction. CUDA `total` is the measured wall time for allocation + zeroing + copies + fill + CPU traceback.
-
-| Input | Kernel | C fill | CUDA kernel | CUDA reduction | CUDA fill | Fill speedup | C total | CUDA total | Total speedup |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| bench_1000 | anti | 0.002005 | 0.006791 | 0.000032 | 0.006822 | 0.29x | 0.002500 | 0.008838 | 0.28x |
-| bench_1000 | tiled | 0.002005 | 0.001309 | 0.000032 | 0.001341 | 1.50x | 0.002500 | 0.003352 | 0.75x |
-| bench_5000 | anti | 0.051766 | 0.040913 | 0.000452 | 0.041364 | 1.25x | 0.098232 | 0.124657 | 0.79x |
-| bench_5000 | tiled | 0.051766 | 0.009322 | 0.000489 | 0.009811 | 5.28x | 0.098232 | 0.093176 | 1.05x |
-| bench_10000 | anti | 0.197067 | 0.061901 | 0.001815 | 0.063716 | 3.09x | 0.388886 | 0.345695 | 1.12x |
-| bench_10000 | tiled | 0.197067 | 0.018063 | 0.001810 | 0.019878 | 9.91x | 0.388886 | 0.303729 | 1.28x |
-| bench_15000 | anti | 0.446961 | 0.122954 | 0.004186 | 0.127130 | 3.52x | 0.872270 | 0.891755 | 0.98x |
-| bench_15000 | tiled | 0.446961 | 0.040320 | 0.004198 | 0.044528 | 10.04x | 0.872270 | 0.679000 | 1.28x |
-| bench_20000 | anti | 0.807341 | 0.200499 | 0.007581 | 0.208078 | 3.88x | 1.564820 | 1.339266 | 1.17x |
-| bench_20000 | tiled | 0.807341 | 0.086368 | 0.007626 | 0.093994 | 8.59x | 1.564820 | 1.220272 | 1.28x |
-
 ## Progress at a glance
 
 | Week | Milestone (from the proposal) | Status |
