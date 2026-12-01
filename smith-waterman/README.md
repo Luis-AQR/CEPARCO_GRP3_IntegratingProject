@@ -8,18 +8,11 @@ anti-diagonal at a time, and compares them on identical inputs
 (`Speedup = T_sequentialC / T_CUDA`). See the project proposal for the algorithm and the
 parallelisation approach.
 
-**Status: Week 12 implementation - tiled CUDA wavefront, paired timing, and profiling workflow.**
-`c/sw_seq.c` remains the sequential reference. `cuda/sw_cuda.cu` supports the original one-launch-per-
-anti-diagonal kernel (`--kernel anti`) and a 32 x 32 tiled wavefront (`--kernel tiled`, the default).
-Week 12 adds separated timing fields, machine-readable CSV, reproducible 15k/20k inputs, a paired
-C/CUDA timing report, and an Nsight Systems notebook. Official timing and profiler results must be
-generated in Colab; this checkout does not claim measurements that have not been run there.
-
 ## Contents
 
 ```
 data/                      test_*.fasta  hand-checkable inputs
-                           bench_*.fasta 1,000 / 5,000 / 10,000-base benchmark inputs
+                           bench_*.fasta 1,000 / 5,000 / 10,000 / 15,000 / 20,000-base benchmark inputs
 scripts/gen_sequences.py   reproducible generator for the benchmark inputs
 scripts/check_expected.py  independent Python check of the expected results below
 scripts/check_c_week8.py   compares the C program with the Python reference (score, cell, matrix)
@@ -28,13 +21,13 @@ scripts/run_baseline.py    records the baseline C times (CSV + markdown summary 
 scripts/check_cuda_week11.py compares the CUDA full alignment with the C program and the Python reference
 scripts/run_week12.py      paired C/CUDA timing, correctness comparison, speedups and CSV/Markdown results
 c/sw_seq.c                 sequential C baseline (Week 8: input, matrix filling, score tracking; Week 9: traceback, timing)
-cuda/sw_cuda.cu            CUDA version (Week 10: anti-diagonal matrix fill; Week 11: traceback on the CPU, CUDA error checks)
+cuda/sw_cuda.cu            CUDA version (Week 10: anti-diagonal matrix fill; Week 11: traceback on the CPU, CUDA error checks; Week 12: tiled wavefront kernel, separated timing, `--csv`)
 bin/                       compiled sw_seq and sw_cuda (created by the build commands below; do not commit)
 colab/SW_Week7_Setup.ipynb Colab notebook: GPU / nvcc check, clone, validate inputs, build the C program
 colab/SW_Week9_Timing.ipynb Colab notebook: build, correctness checks, sanitizers, baseline timings
 colab/SW_Week11_CUDA.ipynb Colab notebook: build C and CUDA, compare the CUDA alignment with C, error checks, compute-sanitizer
 colab/SW_Week12_Performance.ipynb Colab notebook: paired timings, larger inputs, Nsight Systems profiles
-results/                   week9_baseline.csv / .md (Week 9); Colab results for Weeks 11-12 go here
+results/                   week9_baseline.csv / .md (Week 9); week11_results/ (Week 11); week12_results/ (Week 12: paired timings, session baseline, nsys profiles)
 ```
 
 ## Scoring parameters (final)
@@ -289,7 +282,7 @@ script also records kernel-only duration and reduction separately.
 
 Run `colab/SW_Week12_Performance.ipynb` on a GPU runtime after configuring its repository URL and
 branch. It reruns the C baseline in that Colab session, generates 15k and 20k FASTA inputs, checks
-every paired C/CUDA score, best cell, and checksum, writes `results/week12/week12_cuda.csv` and `.md`,
+every paired C/CUDA score, best cell, and checksum, writes `results/week12/week12_cuda.csv` and `.md` (committed as `results/week12_results/`),
 and profiles both kernels with Nsight Systems when available. The 20k square score matrix alone needs
 about 1.49 GiB on both host and GPU; leave room for CUDA allocations and the runtime. Profiling results
 are separate from timed results because instrumentation adds overhead.
@@ -386,16 +379,62 @@ Scoring +1 / -1 / -2. Values printed by the CUDA program in the team's Colab run
 | `bench_5000` | 805 at H(2313,1448) | a[1298..2313], b[439..1448] | length 1043 (954 matches, 29 mismatches, 60 gaps) | 805 OK | 1,445,075,095 | yes |
 | `bench_10000` | 1536 at H(5403,9807) | a[3387..5403], b[7808..9807] | length 2069 (1863 matches, 85 mismatches, 121 gaps) | 1536 OK | 1,009,197,635 | yes |
 
-Pending the Colab run of the notebook: the four small inputs, the four custom-scoring cases, and the complete
-`check_cuda_week11.py --all`. The values to reproduce for the small inputs are those of the Week 9 results table.
+The four small inputs, the four custom-scoring cases, and the complete `check_cuda_week11.py --all` were pending
+the Colab run; they passed in the Week 12 session (see *Week 12 results*).
 The comparison script was tested before use: it passes with the real CUDA output of the three benchmarks above (the
 other cases run through a CPU stand-in of `sw_cuda.cu`), and it rejects four deliberately wrong versions (a wrong
 gap penalty in the fill, a wrong match counter, a wrong checksum, and a traceback that prefers up over diagonal).
 
-Week 12 code and workflow are implemented. Pending: run `SW_Week12_Performance.ipynb` on Colab and save
-the session-specific timing tables and Nsight Systems profiles. The paired report defines CUDA fill as
-the matrix kernel plus the `reduce_best` pass; it also reports total-to-total speedup so copies,
-allocation, zeroing, and traceback remain visible.
+### Week 12 results
+
+Colab session of 1 Dec 2026: Tesla T4 (15360 MiB), driver 580.82.07, CUDA 13.0 (`nvcc` 13.0.88), Intel Xeon @ 2.00 GHz
+(2 logical CPUs), gcc 13.3.0 (`-O2`), Python 3.13.16, Nsight Systems 2025.3.1. Files: `results/week12_results/week12_cuda.csv`
+and `.md`, `nsys/`, `session_baseline/`.
+
+**Correctness.** In the same session `check_expected.py` passed, `check_c_week9.py --all` and `check_cuda_week11.py --all`
+(default tiled kernel) ended with their "All ... match" lines, and all 40 paired rows (5 inputs x 2 kernels x warm-up + 3 runs)
+reproduced the C score, best cell and checksum (`run_week12.py` stops otherwise). `bench_10000`, `bench_15000` and
+`bench_20000` are compared with C only, not with Python.
+
+**Timings** (scoring +1 / -1 / -2; medians of 3 timed runs after a warm-up, seconds). Fill speedup = C fill / CUDA fill
+(kernels + `reduce_best`); total speedup = C total / CUDA total (allocation, zeroing, copies, fill, CPU traceback).
+
+| Input | Kernel | C fill | CUDA fill | Fill speedup | C total | CUDA total | Total speedup |
+|-------|--------|--------|-----------|--------------|---------|------------|---------------|
+| `bench_1000` | anti | 0.0021 | 0.0073 | 0.29x | 0.0023 | 0.0092 | 0.24x |
+| `bench_1000` | tiled | 0.0021 | 0.0012 | **1.70x** | 0.0023 | 0.0041 | **0.56x** |
+| `bench_5000` | anti | 0.0534 | 0.0297 | 1.80x | 0.0979 | 0.1019 | 0.96x |
+| `bench_5000` | tiled | 0.0534 | 0.0074 | **7.23x** | 0.0979 | 0.0790 | **1.24x** |
+| `bench_10000` | anti | 0.2057 | 0.0601 | 3.43x | 0.3934 | 0.3436 | 1.14x |
+| `bench_10000` | tiled | 0.2057 | 0.0242 | **8.50x** | 0.3934 | 0.3614 | **1.09x** |
+| `bench_15000` | anti | 0.4544 | 0.1101 | 4.13x | 0.8851 | 0.7377 | 1.20x |
+| `bench_15000` | tiled | 0.4544 | 0.0445 | **10.20x** | 0.8851 | 0.6703 | **1.32x** |
+| `bench_20000` | anti | 0.8309 | 0.2070 | 4.01x | 1.5905 | 1.3100 | 1.21x |
+| `bench_20000` | tiled | 0.8309 | 0.0932 | **8.92x** | 1.5905 | 1.2132 | **1.31x** |
+
+* Tiled is 2.2x to 5.9x faster than anti on the fill at every size.
+* The fill is not where the end-to-end time goes: at 10,000 (tiled) the 0.361 s total is about 0.237 s zeroing, 0.099 s
+  device-to-host copy and 0.024 s fill. Zeroing and the copy are reported but not optimised (outside the proposal's scope).
+* At 1,000 the GPU is slower than C end to end. At 10,000 anti has the better total (1.14x vs 1.09x), but the difference is
+  in the zeroing time (0.196 s vs 0.237 s), which neither kernel affects, so it is run-to-run variation.
+* The C times are those measured alongside each CUDA run. The baseline re-run in this session (`session_baseline/`) was noisy
+  at 1,000 and 5,000 (fill medians 0.0106 s and 0.1296 s against 0.0020 s and 0.0495 s in Week 9), so it is not used for speedups.
+
+**Nsight Systems profile** (`bench_10000`, `--no-matrix --no-traceback`):
+
+| | `anti` | `tiled` |
+|---|---|---|
+| Matrix kernel launches | 19,999 | 625 |
+| Average matrix kernel duration | 5.1 us | 58.0 us |
+| Total matrix kernel time | 101.3 ms | 36.2 ms |
+| `cudaLaunchKernel` average / total | 5.9 us / 118.7 ms | 4.7 us / 2.9 ms |
+
+For `anti`, a launch call (5.9 us) takes longer than the average kernel (5.1 us), so the run is bound by launch overhead, as the
+Week 11 timings suggested; tiling cuts the launches 32-fold. Profiler overhead inflates the times (the timed runs give 58 ms and
+22 ms for the two kernels), so use the profile for counts and ratios only. Only `bench_10000` was profiled.
+
+**Limitations.** 3 timed runs per case on a shared Colab session; the drop in fill speedup from 15,000 (10.2x) to 20,000 (8.9x)
+was not investigated.
 
 ## Plan
 
@@ -405,8 +444,8 @@ allocation, zeroing, and traceback remain visible.
 | 8 | Sequential C: input reading, matrix filling, score tracking | C program that prints the score matrix and max score (done) |
 | 9 | C traceback; baseline execution times | verified C program, baseline timings (done; recorded on Colab) |
 | 10 | Mid-project demo | C baseline + working CUDA matrix filling (done; CUDA output equals C on the benchmarks in the team's Colab run) |
-| 11 | CUDA traceback and alignment reconstruction; compare with C | **this repository**: full CUDA alignment with correctness comparison (code and checks ready; Colab run of `check_cuda_week11.py` pending) |
-| 12 | Larger inputs, `nsys` profiling, speedup; tiled wavefront if launch overhead is high | `run_week12.py`, paired timing CSV/Markdown, and the Week 12 notebook; Colab measurements are still to be collected |
+| 11 | CUDA traceback and alignment reconstruction; compare with C | full CUDA alignment with correctness comparison (done; `check_cuda_week11.py --all` passed in the Week 12 Colab session) |
+| 12 | Larger inputs, `nsys` profiling, speedup; tiled wavefront if launch overhead is high | **this repository**: tiled kernel, `run_week12.py`, paired timing CSV/Markdown, Nsight Systems profiles and the Week 12 notebook (done; measured on Colab, see *Week 12 results*) |
 | 13 | Documentation and demo | final submission |
 
 ## AI Declaration
