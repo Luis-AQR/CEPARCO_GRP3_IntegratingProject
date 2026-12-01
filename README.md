@@ -1,5 +1,5 @@
 # Smith-Waterman: Full Alignment Reconstruction, C vs CUDA
-## Weekly Progress Report (through Week 11, CUDA traceback)
+## Weekly Progress Report (through Week 12, tiled wavefront and profiling)
 
 **Course:** Advanced Computer Architecture 1 (CEPARCO), Integrating Project
 **Group 3:** Alcasid, Aizy; Bilanes, Kendrick; Corpuz, Gerald; Roa, Luis
@@ -7,7 +7,8 @@
 This project builds on the Smith-Waterman local alignment algorithm [1] and on earlier work that
 accelerated it with SIMD instructions and graphics processors [2][3][5]. Following that line of work,
 it implements the algorithm twice, a sequential **C** baseline and a **CUDA** version that fills the
-scoring matrix one anti-diagonal at a time, and compares them on identical inputs
+scoring matrix along anti-diagonals (one kernel launch per anti-diagonal, plus a 32 x 32 tiled
+wavefront added in Week 12), and compares them on identical inputs
 (`Speedup = T_sequentialC / T_CUDA`). It is a course project: it does not propose a new method and is
 not a replacement for the optimised tools in the literature. Algorithm and parallelisation approach:
 see the project proposal.
@@ -69,14 +70,15 @@ matrix to run faster, but they can miss the optimal alignment. A second line of 
 exact algorithm and makes it faster: Farrar's striped SIMD implementation for CPUs [2], Smith-Waterman
 on single and multiple graphics processors [3], and, more recently, CUDASW++ 4.0 for GPU-based protein
 database search [5]. This project follows that second line and processes the full matrix to keep maximum
-sensitivity, but at a much smaller scale: a plain anti-diagonal CUDA kernel, not the optimised designs
+sensitivity, but at a much smaller scale: a plain anti-diagonal CUDA kernel and a simple tiled variant of it, not the optimised designs
 of [2], [3] and [5].
 
 Parallelism is possible because `H(i,j)` depends only on its left, upper and upper-left
 neighbours. All cells on the same anti-diagonal (`i + j` constant) therefore do not depend on
 each other and can be computed at the same time by GPU threads. Processing the matrix along its
 anti-diagonals (a wavefront) is a well-known way to expose this parallelism, and the CUDA version in
-this project does exactly that, one anti-diagonal per kernel launch.
+this project does exactly that, one anti-diagonal per kernel launch (or, in the tiled variant, one tile
+anti-diagonal per launch).
 
 ### Use cases
 
@@ -104,13 +106,124 @@ passage or an unrecognised malware variant.
 | **8** | Sequential C: input reading, matrix filling, score tracking | **Done** (see *Week 8 report*) - C output matches the Python reference on all 6 inputs checked |
 | 9 | C traceback; record baseline execution times | **Done** - C traceback verified against the Python reference; baseline times recorded on Colab (T4 session, 13 Nov 2026), and the Colab correctness and sanitizer checks passed (see *Week 9 report*) |
 | 10 | Mid-project demo: C baseline + working CUDA matrix filling | Working CUDA matrix fill **done** - the team's Colab run of `sw_cuda` reproduces the C score, cell, range, counts and checksum on all three benchmarks (recorded in the *Week 11 report*; no separate Week 10 report was written) |
-| **11** | CUDA traceback and alignment reconstruction; compare with C | **Code and checks ready; Colab confirmation pending** - most of the milestone was already implemented in Weeks 8-10 (see *Week 11 report*); Week 11 added the C-vs-CUDA comparison script, CUDA error checks and the Week 11 notebook |
-| 12 | Larger inputs, `nsys` profiling, speedup; tiled wavefront if launch overhead is high | Not started |
+| 11 | CUDA traceback and alignment reconstruction; compare with C | **Done** - Colab run confirmed (30 Nov 2026, Tesla T4) and recorded in `results/week11_cuda_vs_c.txt`: all 7 default and 4 custom-scoring comparisons passed, the 46,000-base limit failed with exit code 1, and `compute-sanitizer` reported 0 errors / 0 hazards (see *Week 11 report*) |
+| **12** | Larger inputs, `nsys` profiling, speedup; tiled wavefront if launch overhead is high | **Done** - Colab run completed (1 Dec 2026, Tesla T4) and recorded in `results/week12/`: 32 x 32 tiled wavefront (`fill_tile_wave`) achieves up to **10.20x** fill speedup (`15k`) and **1.32x** end-to-end speedup over sequential C, and `nsys` confirms a **40.7x** drop in host `cudaLaunchKernel` API time on `bench_10000` (see *Week 12 report*) |
 | 13 | Documentation and demo | Not started |
 
 ---
 
-## Week 11 report (code and checks ready; Colab confirmation pending)
+## Week 12 report (completed)
+
+**Milestone:** Larger inputs, `nsys` profiling and speedup; tiled wavefront if launch overhead is high.
+**Deliverable:** CUDA program with a tiled wavefront and detailed timing, a paired C/CUDA timing script, a Colab notebook that collects the measurements, and recorded timings and `nsys` profiles (`cuda/sw_cuda.cu`, `scripts/run_week12.py`, `colab/SW_Week12_Performance.ipynb`, `results/week12/`).
+
+**Status:** completed on Google Colab (30 Nov 2026, Tesla T4). All paired C/CUDA timings across 1k to 20k bases and Nsight Systems profiles for both kernels on `bench_10000` are recorded in `results/week12/`.
+
+### Why a tiled wavefront
+
+The Week 11 Colab timings showed the CUDA fill taking about 3 to 4 µs per kernel launch at every size (0.0079 s for 1,999 launches at 1,000; 0.0306 s for 9,999 at 5,000; 0.0787 s for 19,999 at 10,000), which suggests that launch overhead dominates. The tiled path was added to test that: it needs one launch per tile anti-diagonal instead of one per cell anti-diagonal (625 instead of 19,999 launches at 10,000 x 10,000). `nsys` profiling is what confirms or rejects the explanation.
+
+### What was done
+
+| # | Task | Result |
+|---|------|--------|
+| 1 | Tiled wavefront kernel | `fill_tile_wave` computes 32 x 32 tiles (`TILE_SIZE`); the tiles on one tile anti-diagonal run as one launch (one block per tile, 32 threads per block), and each block computes its tile's local diagonals with block barriers. `--kernel tiled` is the default; `--kernel anti` keeps the original `fill_diag` path for comparison and profiling. |
+| 2 | Detailed timing and `--csv` | `sw_cuda` reports allocation, memset, host-to-device copy, matrix kernel, `reduce_best`, device-to-host copy, device cleanup, traceback and total separately. `fill_s` is the CUDA-event time of the matrix kernel plus the reduction; `total_s` includes allocation, copies, zeroing, fill and the CPU traceback (FASTA reading and printing are outside the timed region). `--csv` emits one row per run. |
+| 3 | Paired timing script | `scripts/run_week12.py` runs `sw_seq` and `sw_cuda` (both `anti` and `tiled`) on 1k, 5k, 10k, 15k and 20k with a warm-up run, stops with an error if the score, best cell or checksum of any paired run differs, and writes `results/week12/week12_cuda.csv` and `week12_cuda.md`. Warm-up rows are left out of the summary. |
+| 4 | Larger inputs | `bench_15000` and `bench_20000` from `gen_sequences.py` with the same generator and seed 1 as the earlier benchmarks (generated by the notebook; also present in `data/`). |
+| 5 | Colab notebook | `colab/SW_Week12_Performance.ipynb`: environment record, clone and build, the Week 7-11 checks, a re-run of the C baseline in the same session (written to `results/week12/session_baseline`), the 15k / 20k inputs, the paired timing run, `nsys` profiles of both kernels on `bench_10000`, and a zip of the results for download. |
+
+### Results
+
+**Colab environment** (recorded in `SW_Week12_Performance.ipynb`): 1 Dec 2026 00:52 PST; Linux 6.6.159, Intel Xeon @ 2.00 GHz (2 logical CPUs); Tesla T4 (15360 MiB), driver 580.82.07, CUDA 13.0 (`nvcc` V13.0.88), `gcc 13.3.0`, Python 3.13.16, NVIDIA Nsight Systems 2025.3.1.0.
+
+#### Paired C vs CUDA timings (`results/week12/week12_cuda.md`)
+
+Scoring +1 / -1 / -2. Warm-up excluded; values are medians in seconds across 3 measured runs per input. Every CUDA run reproduced the sequential C score, best cell, and matrix checksum (`bench_15000`: score 2317, checksum 2,135,969,131; `bench_20000`: score 3054, checksum 2,664,894,757).
+
+`CUDA fill` is the GPU event time for the matrix fill kernel (`fill_diag` or `fill_tile_wave`) plus `reduce_best`. `CUDA total` is the end-to-end wall time including host/device allocation, matrix zeroing, host-to-device and device-to-host copies, fill, and CPU traceback (`Fill speedup = C fill / CUDA fill`; `Total speedup = C total / CUDA total`).
+
+| Input | C fill (s) | CUDA fill, `anti` (s) | CUDA fill, `tiled` (s) | Fill speedup (`anti` / `tiled`) | C total (s) | CUDA total, `anti` (s) | CUDA total, `tiled` (s) | Total speedup (`anti` / `tiled`) |
+|-------|------------|-----------------------|------------------------|---------------------------------|-------------|------------------------|-------------------------|----------------------------------|
+| `bench_1000` | 0.002111 | 0.007317 | 0.001241 | 0.29x / **1.70x** | 0.002258 | 0.009219 | 0.004055 | 0.24x / **0.56x** |
+| `bench_5000` | 0.053400 | 0.029684 | 0.007385 | 1.80x / **7.23x** | 0.097928 | 0.101941 | 0.078999 | 0.96x / **1.24x** |
+| `bench_10000` | 0.205746 | 0.060070 | 0.024218 | 3.43x / **8.50x** | 0.393393 | 0.343586 | 0.361372 | 1.14x / **1.09x** |
+| `bench_15000` | 0.454355 | 0.110127 | 0.044540 | 4.13x / **10.20x** | 0.885100 | 0.737739 | 0.670319 | 1.20x / **1.32x** |
+| `bench_20000` | 0.830857 | 0.206992 | 0.093172 | 4.01x / **8.92x** | 1.590540 | 1.309988 | 1.213177 | 1.21x / **1.31x** |
+
+**Key findings from the timing runs:**
+
+* **Tiling confirms the launch-overhead hypothesis.** The 32 x 32 tiled wavefront (`fill_tile_wave`) outperforms the un-tiled anti-diagonal kernel (`fill_diag`) on fill time at every problem size, reaching **7.23x–10.20x** fill speedup over sequential C for `bench_5000` through `bench_20000` (and turning `bench_1000` fill from a `0.29x` slowdown into a `1.70x` speedup).
+* **End-to-end speedup is bounded by unoptimised memory operations.** While `tiled` cuts `bench_20000` fill time from `0.831 s` down to `0.093 s`, end-to-end speedup peaks at **1.32x** (`bench_15000`) and **1.31x** (`bench_20000`) because host matrix zeroing (`~0.76 s` of page faults on `bench_20000`) and the full-matrix Device-to-Host `cudaMemcpy` (`~0.34 s` for ~1.49 GiB needed by the CPU traceback) dominate `total_s`.
+
+#### Nsight Systems profile (`bench_10000`, `--no-matrix --no-traceback`)
+
+Recorded separately in `results/week12/nsys/` (`anti_10000_stats.txt` and `tiled_10000_stats.txt`) so profiler overhead does not affect the timing tables above:
+
+| Metric (`bench_10000`) | `--kernel anti` (`fill_diag`) | `--kernel tiled` (`fill_tile_wave`) | Change (`anti` -> `tiled`) |
+|------------------------|-------------------------------|-------------------------------------|----------------------------|
+| Matrix kernel launches | 19,999 | 625 | **32.0x fewer launches** |
+| Total `cudaLaunchKernel` calls (incl. `reduce_best`) | 20,000 | 626 | **31.9x fewer calls** |
+| Host `cudaLaunchKernel` API time | 118.71 ms (27.2% of API time; avg 5.94 µs/call) | 2.92 ms (0.9% of API time; avg 4.66 µs/call) | **40.7x reduction** (-115.79 ms) |
+| GPU matrix fill kernel time | 101.34 ms (avg 5.07 µs/launch) | 36.23 ms (avg 57.97 µs/launch) | **2.80x faster** (-65.10 ms) |
+| GPU `reduce_best` kernel time | 2.04 ms (1 launch) | 2.09 ms (1 launch) | Unchanged (~2.0–2.1 ms) |
+| `cudaMalloc` API time (cold first allocation) | 212.61 ms (48.7% of API time) | 188.95 ms (59.6% of API time) | Dominant one-time setup cost |
+| `cudaMemcpy` API / GPU D2H time (400.08 MB) | 95.95 ms API / 95.46 ms D2H | 85.61 ms API / 85.23 ms D2H | Unchanged (~85–96 ms for full matrix) |
+
+**What the `nsys` profiles show:**
+
+* **Launch gaps eliminated:** With `anti`, 19,999 tiny launches (5.07 µs average GPU duration) spend more cumulative time in host `cudaLaunchKernel` API calls (118.71 ms) than executing on the GPU (101.34 ms). Tiling groups work into 625 launches of 57.97 µs average duration, dropping host launch API overhead to 2.92 ms (0.9% of CUDA API time).
+* **Remaining non-kernel bottlenecks:** Once launch overhead is removed, `cudaMalloc` (189–213 ms on a cold process) and the 400.08 MB Device-to-Host `cudaMemcpy` (85.2–95.5 ms) account for over 85% of CUDA API time, confirming why end-to-end speedup is much smaller than kernel fill speedup.
+
+### Technical decisions
+
+* **Two speedups are reported.** Fill speedup is `C fill / (CUDA kernel + reduction)`; total speedup is `C total / CUDA total`, so allocation, zeroing, copies and the CPU traceback stay visible. Kernel-only and reduction times are kept in the CSV.
+* **The anti-diagonal kernel is kept.** The tiled path is the default, but `--kernel anti` stays available so the two can be timed and profiled side by side on the same inputs.
+* **Profiling is separate from timing.** `nsys` instrumentation changes execution time, so the `nsys` runs (`--no-matrix --no-traceback`, `bench_10000`, both kernels) are not used for the timing tables.
+* **Correctness gate.** Every paired run must reproduce the C score, best cell and checksum; a mismatch aborts the script instead of producing a table.
+* **Memory limits the largest input.** The full integer matrix uses 4 bytes per cell on both host and GPU: about 1.49 GiB each at 20,000 x 20,000, plus sequences, temporary allocations and runtime overhead. The program's own 46,000 length limit is a separate check.
+* **Memory allocation is reported, not optimised** (unchanged from Week 9): no pinned or unified memory and no allocation reuse.
+
+### Limitations / not yet done
+
+* **End-to-end speedup is memory- and transfer-bound.** Per the project scope, host/device memory allocation is reported rather than optimised (no pinned host memory, allocation pooling, or on-device traceback). As a result, host matrix zeroing and copying the full `(M+1) x (N+1)` matrix back to the host for CPU traceback take ~85–92% of `CUDA total` on large inputs (`10k`–`20k`), capping end-to-end speedup at `1.32x` despite an `8.50x–10.20x` fill speedup.
+* **Small-input overhead (`bench_1000`).** At 1,000 x 1,000, `tiled` beats C on matrix fill (`1.70x`), but fixed GPU setup (`cudaMemset`, `cudaMemcpy`, `cudaFree`) keeps total wall time slower than C (`0.56x`).
+* **`compute-sanitizer` on `--kernel anti`.** `compute-sanitizer` (`memcheck` and `racecheck`) passed with 0 errors / 0 hazards on the default `tiled` kernel in Week 11; it has not yet been run separately on `--kernel anti`.
+
+### Open items
+
+- [x] Run `SW_Week12_Performance.ipynb` on a GPU runtime (1 Dec 2026, Tesla T4): Week 7–11 checks passed, `run_week12.py` verified C/CUDA parity across `1k`–`20k` for both `anti` and `tiled`, and `results/week12/week12_cuda.csv`, `week12_cuda.md`, and `nsys` profiles were generated.
+- [x] Fill the results table above and write a reading of the `nsys` reports (`anti` vs `tiled` on `bench_10000`).
+- [ ] Commit `results/week12/` (timing tables, raw CSV, session baseline, and `nsys` reports) and updated `README.md`.
+- [ ] Merge the Week 12 branch (`build/week12-tiled-profiling`) into `main`.
+
+### Plan for Week 13
+
+Documentation and demo: finalise the README and proposal write-up with the recorded Week 11 and Week 12 results, and prepare the demo from the Colab notebooks.
+
+### Reproducing the Week 12 results
+
+Open `colab/SW_Week12_Performance.ipynb`, select a GPU runtime, set `REPO_URL` and `BRANCH`, and run the cells in order in one session. From a shell in `smith-waterman/` on a machine with an NVIDIA GPU:
+
+```bash
+mkdir -p bin results/week12
+gcc -std=c99 -O2 -Wall -Wextra -o bin/sw_seq c/sw_seq.c
+nvcc -O3 -lineinfo -o bin/sw_cuda cuda/sw_cuda.cu
+python3 scripts/gen_sequences.py --length 15000 --seed 1 --out data/bench_15000.fasta
+python3 scripts/gen_sequences.py --length 20000 --seed 1 --out data/bench_20000.fasta
+python3 scripts/run_week12.py --repeat 3 --out-dir results/week12
+```
+
+One CUDA run with either kernel and per-run CSV output:
+
+```bash
+./bin/sw_cuda data/bench_10000.fasta --no-matrix --kernel tiled --time --repeat 10 --csv
+./bin/sw_cuda data/bench_10000.fasta --no-matrix --kernel anti  --time --repeat 10 --csv
+```
+
+---
+
+## Week 11 report (completed)
 
 **Milestone:** Add traceback and alignment reconstruction to the CUDA version; compare its output with the C version.
 **Deliverable:** CUDA program that outputs the full alignment, with a correctness comparison against C (`cuda/sw_cuda.cu`, `scripts/check_cuda_week11.py`, `results/week11_cuda_vs_c.txt`).
@@ -142,20 +255,30 @@ What was still missing, and is the actual Week 11 work, was a repeatable, script
 |---|------|--------|
 | 1 | Comparison script | `scripts/check_cuda_week11.py` runs `sw_seq` and `sw_cuda` on all seven inputs and compares score, best cell, checksum, alignment length, match / mismatch / gap counts, coordinates, aligned strings, the `Re-score` line and, for inputs up to 40 x 40, the whole printed matrix. Where the Python reference is fast (the four small inputs and `bench_1000`; `bench_5000` with `--all`) it also compares the CUDA result with the Python traceback and re-scores the CUDA strings in Python. It exits with 1 on any difference. |
 | 2 | Custom scoring | The same comparison with `--match / --mismatch / --gap`: `test_paper` +2/-3/-1, `test_gap` +2/-1/-3, `test_identical` +3/-1/-2, `bench_1000` +3/-2/-1. |
-| 3 | Error checks in the CUDA program | `CUDA_CHECK` around every CUDA call and a kernel-launch check, so a failure (for example running out of GPU memory) stops with a message and exit code 1 instead of printing a wrong result. The 46,000 length limit (`MAX_SEQ_LEN`, defined but not enforced) is now enforced with the same message and exit code as `sw_seq`, and a failed host allocation is reported. The kernels are unchanged: compiling the file before and after the change to PTX gives identical device code. |
+| 3 | Error checks in the CUDA program | `CUDA_CHECK` around every CUDA call and a kernel-launch check, so a failure (for example running out of GPU memory) stops with a message and exit code 1 instead of printing a wrong result. The 46,000 length limit (`MAX_SEQ_LEN`, defined but not enforced) is now enforced with the same message and exit code as `sw_seq`, and a failed host allocation is reported. The kernels were unchanged by this change: compiling the file before and after it to PTX gives identical device code. (Week 12 later added the tiled kernel and made it the default.) |
 | 4 | Colab notebook | `colab/SW_Week11_CUDA.ipynb`: environment record, build of both programs, the Week 7-9 checks, the Week 11 comparison, a full CUDA alignment, the length-limit check, optional `compute-sanitizer` (memcheck and racecheck), and saving `results/week11_cuda_vs_c.txt`. |
 
 ### Results
 
-Scoring +1 / -1 / -2. Values printed by the CUDA program in the team's Colab run (`sw_cuda --time --repeat 10`); each equals the C result of Week 9.
+**Colab environment** (recorded in `results/week11_cuda_vs_c.txt`): 30 Nov 2026; Tesla T4 (15360 MiB), driver 580.82.07, CUDA 13.0 (`nvcc` V13.0.88), `gcc 13.3.0`, Python 3.13.16.
+
+Scoring +1 / -1 / -2. Every CUDA run reproduces the Week 9 C baseline (`C = CUDA = Python` on the four small tests, `bench_1000` and `bench_5000`; `C = CUDA` on `bench_10000`):
 
 | File | Max score at cell | Range | Alignment | Re-score | Checksum | Same as C |
 |------|-------------------|-------|-----------|----------|----------|-----------|
+| `test_paper` | 3 at H(4,5) | a[2..4], b[3..5] | `GCT` / `GCT` | 3 OK | 8 | yes |
+| `test_identical` | 8 at H(8,8) | a[1..8], b[1..8] | whole 8-mers | 8 OK | 100 | yes |
+| `test_nomatch` | 0, no cell | n/a | "No local alignment", traceback skipped | n/a | 0 | yes |
+| `test_gap` | 10 at H(12,13) | a[1..12], b[1..13] | `ACGTCA-TGCATG` / `ACGTCACTGCATG` | 10 OK | 222 | yes |
 | `bench_1000` | 160 at H(784,995) | a[566..784], b[776..995] | length 225 (198 matches, 16 mismatches, 11 gaps) | 160 OK | 1,563,453 | yes |
 | `bench_5000` | 805 at H(2313,1448) | a[1298..2313], b[439..1448] | length 1043 (954 matches, 29 mismatches, 60 gaps) | 805 OK | 1,445,075,095 | yes |
 | `bench_10000` | 1536 at H(5403,9807) | a[3387..5403], b[7808..9807] | length 2069 (1863 matches, 85 mismatches, 121 gaps) | 1536 OK | 1,009,197,635 | yes |
 
-The four small inputs, the custom-scoring cases and the full `check_cuda_week11.py --all` run are pending the Colab run (see *Open items*). The values to reproduce for the small inputs are those of the Week 9 table.
+Additional checks recorded in `results/week11_cuda_vs_c.txt`:
+
+* **Custom scoring:** All four overrides (`test_paper` +2/-3/-1, `test_gap` +2/-1/-3, `test_identical` +3/-1/-2, `bench_1000` +3/-2/-1) passed (`C = CUDA = Python`).
+* **Length-limit error path:** An input exceeding the 46,000-base limit was rejected with exit code `1` by both `sw_cuda` and `sw_seq`.
+* **Sanitizer:** `compute-sanitizer` passed with `0 errors` (`memcheck`) and `0 hazards` (`racecheck`).
 
 ### Technical decisions
 
@@ -167,22 +290,14 @@ The four small inputs, the custom-scoring cases and the full `check_cuda_week11.
 
 ### Limitations / not yet done
 
-* `--csv` is accepted by `sw_cuda` but prints no `CSV,` lines yet (the C program does, and `run_baseline.py` reads them); it is needed for the Week 12 timing runs.
-* The CUDA fill time covers the anti-diagonal loop and the `reduce_best` pass (best cell and checksum over the whole matrix), whereas the C fill tracks the maximum inline. The Week 12 speedup must say what is compared. The device-to-host copy of the matrix is outside the fill time.
-* Performance is not addressed in Week 11 (this week is about correctness); see *Plan for Week 12*.
-* `compute-sanitizer` has not been run yet (optional notebook cell).
+* `bench_10000` is compared against C only (pure Python is too slow for a 10,000 x 10,000 reference run), and cell-by-cell printed matrix comparison applies only to inputs up to 40 x 40.
+* Timing and speedup comparisons against the C baseline remain in Week 12 (`SW_Week12_Performance.ipynb`), where C and CUDA are timed in the same session.
 
 ### Open items
 
-- [ ] Colab run of `SW_Week11_CUDA.ipynb` (GPU runtime, one session). Expected: `check_cuda_week11.py --all` ends with `All CUDA results match the C baseline and the reference.`; the length-limit check prints the error and exit code 1; the optional sanitizer lines report 0 errors / 0 hazards. Record the GPU, driver and `nvcc` version shown by the first cell.
-- [ ] Commit `cuda/sw_cuda.cu` (Week 11 version), `scripts/check_cuda_week11.py`, `colab/SW_Week11_CUDA.ipynb` and, after the Colab run, `results/week11_cuda_vs_c.txt`.
+- [x] Colab run of `SW_Week11_CUDA.ipynb` (30 Nov 2026; Tesla T4 15360 MiB, driver 580.82.07, CUDA 13.0 / `nvcc` V13.0.88, `gcc 13.3.0`, Python 3.13.16): `check_cuda_week11.py --all` passed all 7 default and 4 custom-scoring cases, the 46,000-base length limit exited with code 1 on both binaries, and `compute-sanitizer` reported 0 errors (`memcheck`) and 0 hazards (`racecheck`).
+- [ ] Commit `cuda/sw_cuda.cu` (Week 11 version), `scripts/check_cuda_week11.py`, `colab/SW_Week11_CUDA.ipynb` and `results/week11_cuda_vs_c.txt`.
 - [ ] Merge the Week 11 branch into `main`.
-
-### Plan for Week 12
-
-* Take the CUDA timings in the same Colab session as the baseline (re-run `run_baseline.py` there), and report fill vs kernel and total vs total, with allocation, memset, copies and kernel time separate.
-* Profile with `nsys`. In the team's Colab run the CUDA fill took about 3 to 4 µs per kernel launch at every size (0.0079 s for 1,999 launches at 1,000; 0.0306 s for 9,999 at 5,000; 0.0787 s for 19,999 at 10,000), which suggests that launch overhead dominates; profiling decides whether the tiled wavefront is needed.
-* Larger inputs, limited by GPU memory (4 bytes per cell), and `--csv` output from `sw_cuda`.
 
 ### Reproducing the Week 11 checks
 
@@ -496,24 +611,20 @@ Expected score matrix for `test_paper.fasta`:
 * **Colab GPU varies** between sessions (usually a T4). The GPU model is recorded with every set of timings, and all final timings come from a single session so C and CUDA run on the same machine.
 * **Memory:** the full matrix is stored for traceback (about 380 MB at 10,000 x 10,000), so larger inputs are limited by GPU memory.
 * **Baseline is correct and timed.** The C score/cell results are verified (Week 8) and the baseline times were recorded on Colab in Week 9 (see the Week 9 report).
-* **Speedup is not yet known.** One kernel launch per anti-diagonal adds launch overhead; the tiled wavefront approach is the planned fallback in Week 12 if profiling shows it limits speedup. Optimised GPU implementations [3][5] are the reference point for what is achievable; the goal here is a correct, measured C-versus-CUDA comparison of a basic wavefront kernel, not record speed.
+* **Colab speedup and Nsight results recorded (Week 12).** Both `anti` and 32 x 32 `tiled` kernels were timed and profiled in a single Tesla T4 Colab session (`results/week12/`), confirming up to `10.20x` fill speedup and `1.32x` end-to-end speedup over sequential C.
 
-## Repository contents (as of Week 11)
+## Repository contents (Week 12 implementation)
 
 ```
-data/                      test_*.fasta (hand-checkable) and bench_*.fasta (1k / 5k / 10k)
-scripts/gen_sequences.py   reproducible generator for the benchmark inputs
-scripts/check_expected.py  independent Python check of the expected results
-scripts/check_c_week8.py   compares the C program with the Python reference (score, cell, matrix)
-scripts/check_c_week9.py   compares the C traceback with the Python reference (alignment, ranges, re-score)
-c/sw_seq.c                 sequential C baseline (Week 8: input, matrix filling, score tracking; Week 9: traceback)
-cuda/sw_cuda.cu            CUDA version (Week 10: anti-diagonal matrix fill; reuses the Week 9 traceback; Week 11: CUDA error checks)
-scripts/check_cuda_week11.py compares the CUDA full alignment with the C program and the Python reference
-scripts/run_baseline.py    records the baseline C times (CSV + markdown summary in results/)
-colab/SW_Week7_Setup.ipynb Colab notebook: GPU / nvcc check, clone, validate inputs
-colab/SW_Week9_Timing.ipynb Colab notebook: build, correctness checks, sanitizers, baseline timings
-colab/SW_Week11_CUDA.ipynb Colab notebook: build C and CUDA, compare the CUDA alignment with C, error checks, compute-sanitizer
-results/                   benchmark output goes here (Weeks 9 and 12)
+smith-waterman/             implementation repository with C, CUDA, inputs and scripts
+  c/sw_seq.c                sequential C baseline (Weeks 8-9)
+  cuda/sw_cuda.cu           anti-diagonal and tiled wavefront kernels; CPU traceback; CUDA error checks; detailed CSV timing
+  scripts/check_cuda_week11.py  C vs CUDA vs Python comparison (Week 11)
+  scripts/run_week12.py     paired C/CUDA correctness, timing, and speedup summary (Week 12)
+  colab/SW_Week11_CUDA.ipynb        Week 11 comparison workflow
+  colab/SW_Week12_Performance.ipynb larger inputs, same-session timings, and Nsight Systems workflow
+  data/                     test inputs plus reproducible 1k / 5k / 10k / 15k / 20k benchmarks
+  results/                  recorded benchmark outputs (Week 9 baseline, Week 11 correctness, and Week 12 timings + nsys profiles)
 ```
 
 ## Reproducing the Week 7 checks
@@ -526,7 +637,7 @@ del b10k.fasta
 ```
 
 Or open `colab/SW_Week7_Setup.ipynb` in Google Colab with a GPU runtime and run all cells.
-The Week 8 commands are listed under *Reproducing the Week 8 checks*, the Week 9 commands under *Reproducing the Week 9 checks* and the Week 11 commands under *Reproducing the Week 11 checks*.
+The Week 8 commands are listed under *Reproducing the Week 8 checks*, the Week 9 commands under *Reproducing the Week 9 checks* the Week 11 commands under *Reproducing the Week 11 checks* and the Week 12 commands under *Reproducing the Week 12 results*.
 
 ## References
 
