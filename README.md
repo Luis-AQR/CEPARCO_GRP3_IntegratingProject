@@ -117,7 +117,7 @@ passage or an unrecognised malware variant.
 **Milestone:** Larger inputs, `nsys` profiling and speedup; tiled wavefront if launch overhead is high.
 **Deliverable:** CUDA program with a tiled wavefront and detailed timing, a paired C/CUDA timing script, a Colab notebook that collects the measurements, and recorded timings and `nsys` profiles (`cuda/sw_cuda.cu`, `scripts/run_week12.py`, `colab/SW_Week12_Performance.ipynb`, `results/week12/`).
 
-**Status:** completed on Google Colab (30 Nov 2026, Tesla T4). All paired C/CUDA timings across 1k to 20k bases and Nsight Systems profiles for both kernels on `bench_10000` are recorded in `results/week12/`.
+**Status:** completed on Google Colab (1 Dec 2026, Tesla T4). All paired C/CUDA timings across 1k to 20k bases and Nsight Systems profiles for both kernels on `bench_10000` are recorded in `results/week12/`.
 
 ### Why a tiled wavefront
 
@@ -135,11 +135,11 @@ The Week 11 Colab timings showed the CUDA fill taking about 3 to 4 µs per kerne
 
 ### Results
 
-**Colab environment** (recorded in `SW_Week12_Performance.ipynb`): 1 Dec 2026 00:52 PST; Linux 6.6.159, Intel Xeon @ 2.00 GHz (2 logical CPUs); Tesla T4 (15360 MiB), driver 580.82.07, CUDA 13.0 (`nvcc` V13.0.88), `gcc 13.3.0`, Python 3.13.16, NVIDIA Nsight Systems 2025.3.1.0.
+**Colab environment** (recorded in `SW_Week12_Performance.ipynb`): 1 Dec 2026 00:52 PHT (UTC+8); Linux 6.6.159, Intel Xeon @ 2.00 GHz (2 logical CPUs); Tesla T4 (15360 MiB), driver 580.82.07, CUDA 13.0 (`nvcc` V13.0.88), `gcc 13.3.0`, Python 3.13.16, NVIDIA Nsight Systems 2025.3.1.0.
 
 #### Paired C vs CUDA timings (`results/week12/week12_cuda.md`)
 
-Scoring +1 / -1 / -2. Warm-up excluded; values are medians in seconds across 3 measured runs per input. Every CUDA run reproduced the sequential C score, best cell, and matrix checksum (`bench_15000`: score 2317, checksum 2,135,969,131; `bench_20000`: score 3054, checksum 2,664,894,757).
+Scoring +1 / -1 / -2. Warm-up excluded; values are medians in seconds across 3 measured runs per input. Every CUDA run reproduced the sequential C score, best cell, and matrix checksum (`bench_15000`: score 2365 at H(8843,8956), checksum 27,161,009,719; `bench_20000`: score 3174 at H(19900,7730), checksum 6,793,558,534).
 
 `CUDA fill` is the GPU event time for the matrix fill kernel (`fill_diag` or `fill_tile_wave`) plus `reduce_best`. `CUDA total` is the end-to-end wall time including host/device allocation, matrix zeroing, host-to-device and device-to-host copies, fill, and CPU traceback (`Fill speedup = C fill / CUDA fill`; `Total speedup = C total / CUDA total`).
 
@@ -155,10 +155,12 @@ Scoring +1 / -1 / -2. Warm-up excluded; values are medians in seconds across 3 m
 
 * **Tiling confirms the launch-overhead hypothesis.** The 32 x 32 tiled wavefront (`fill_tile_wave`) outperforms the un-tiled anti-diagonal kernel (`fill_diag`) on fill time at every problem size, reaching **7.23x–10.20x** fill speedup over sequential C for `bench_5000` through `bench_20000` (and turning `bench_1000` fill from a `0.29x` slowdown into a `1.70x` speedup).
 * **End-to-end speedup is bounded by unoptimised memory operations.** While `tiled` cuts `bench_20000` fill time from `0.831 s` down to `0.093 s`, end-to-end speedup peaks at **1.32x** (`bench_15000`) and **1.31x** (`bench_20000`) because host matrix zeroing (`~0.76 s` of page faults on `bench_20000`) and the full-matrix Device-to-Host `cudaMemcpy` (`~0.34 s` for ~1.49 GiB needed by the CPU traceback) dominate `total_s`.
+* **At `bench_10000`, `tiled` is slower end to end than `anti` (1.09x vs 1.14x)** even though its fill is 2.5x faster. Host zeroing was noisy in the `tiled` runs (`memset_s` 0.19 / 0.38 / 0.24 s across the three runs, against about 0.20 s for `anti`), and that step, not the kernel, decides the total at this size.
+* **Which C times are used.** The speedups use the C times that `run_week12.py` measured right next to each CUDA run; they agree with the Week 9 baseline (fill 0.0021 / 0.0534 / 0.2057 s vs 0.0020 / 0.0495 / 0.2111 s at 1k / 5k / 10k). The separate re-run of `run_baseline.py` earlier in the same session (`results/week12/session_baseline/`) was noisy at 1k and 5k (fill medians 0.0106 and 0.1296 s, with wide min-max ranges), most likely a busy shared Colab VM at that moment, so it is kept only as a record.
 
 #### Nsight Systems profile (`bench_10000`, `--no-matrix --no-traceback`)
 
-Recorded separately in `results/week12/nsys/` (`anti_10000_stats.txt` and `tiled_10000_stats.txt`) so profiler overhead does not affect the timing tables above:
+Recorded separately in `results/week12/nsys/` so profiler overhead does not affect the timing tables above. The API and kernel figures are from `anti_10000_stats.txt` and `tiled_10000_stats.txt`; the GPU-side D2H copy times (sum of the device-to-host memcpy activity) come from the committed `.sqlite` exports, since the stats text files only contain the API and kernel summaries:
 
 | Metric (`bench_10000`) | `--kernel anti` (`fill_diag`) | `--kernel tiled` (`fill_tile_wave`) | Change (`anti` -> `tiled`) |
 |------------------------|-------------------------------|-------------------------------------|----------------------------|
@@ -186,9 +188,9 @@ Recorded separately in `results/week12/nsys/` (`anti_10000_stats.txt` and `tiled
 
 ### Limitations / not yet done
 
-* **End-to-end speedup is memory- and transfer-bound.** Per the project scope, host/device memory allocation is reported rather than optimised (no pinned host memory, allocation pooling, or on-device traceback). As a result, host matrix zeroing and copying the full `(M+1) x (N+1)` matrix back to the host for CPU traceback take ~85–92% of `CUDA total` on large inputs (`10k`–`20k`), capping end-to-end speedup at `1.32x` despite an `8.50x–10.20x` fill speedup.
+* **End-to-end speedup is memory- and transfer-bound.** Per the project scope, host/device memory allocation is reported rather than optimised (no pinned host memory, allocation pooling, or on-device traceback). As a result, host matrix zeroing and copying the full `(M+1) x (N+1)` matrix back to the host for CPU traceback take about 92–93% of `CUDA total` with `tiled` (82–84% with `anti`) on large inputs (`10k`–`20k`), capping end-to-end speedup at `1.32x` despite an `8.50x–10.20x` fill speedup.
 * **Small-input overhead (`bench_1000`).** At 1,000 x 1,000, `tiled` beats C on matrix fill (`1.70x`), but fixed GPU setup (`cudaMemset`, `cudaMemcpy`, `cudaFree`) keeps total wall time slower than C (`0.56x`).
-* **`compute-sanitizer` on `--kernel anti`.** `compute-sanitizer` (`memcheck` and `racecheck`) passed with 0 errors / 0 hazards on the default `tiled` kernel in Week 11; it has not yet been run separately on `--kernel anti`.
+* **`compute-sanitizer` has not been run on the tiled kernel.** The Week 11 sanitizer run (`memcheck` and `racecheck`, 0 errors / 0 hazards) used the Week 11 code, which only had the anti-diagonal kernel (`fill_diag`). The tiled kernel (`fill_tile_wave`), now the default, synchronises threads inside a block, so `racecheck` matters most there; it is still to be run. Its correctness is covered by the Week 12 notebook, which re-runs the Week 7-11 checks with the default (tiled) kernel, and by `run_week12.py` on all five benchmarks.
 
 ### Open items
 
