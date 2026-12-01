@@ -743,6 +743,26 @@ Run `colab/SW_Week7_Setup.ipynb`, or `check_expected.py` and the benchmark regen
 
 ---
 
+## AI Declaration
+
+Claude was used as a helper tool in the analysis and breakdown of related literature and researches.
+
+Claude was also used to generate code and documents in this repository: the independent Python reference and
+input generator (`scripts/check_expected.py`, `scripts/gen_sequences.py`), the Week 11 comparison script and
+notebook (`scripts/check_cuda_week11.py`, `colab/SW_Week11_CUDA.ipynb`), the CUDA error checks added to
+`cuda/sw_cuda.cu` in Week 11, the Colab setup notebook, and drafts of the text and structure of the READMEs.
+
+In Week 13, Claude Code was used to check this README against the committed results, notebooks and code, and to
+merge `smith-waterman/README.md` into it (the *Using the code* section, and the corrections to the Week 12 report).
+
+Copilot was used as a helper tool in the formatting of the README document.
+
+> **To be confirmed by the team before submission:** whether AI tools were used for the Week 12 work (the tiled
+> kernel in `cuda/sw_cuda.cu`, `scripts/run_week12.py`, `colab/SW_Week12_Performance.ipynb`, and the Week 11-12
+> report text), and if so, add them above.
+
+---
+
 ## References
 
 Numbering of [1]-[5] follows the project proposal; [6] and [7] were added to cite the earlier work
