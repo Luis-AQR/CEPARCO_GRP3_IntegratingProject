@@ -1,5 +1,5 @@
 # Smith-Waterman: Full Alignment Reconstruction, C vs CUDA
-## Weekly Progress Report (through Week 12, tiled wavefront and profiling)
+## Weekly Progress Report (through Week 13, documentation and demonstration video)
 
 **Course:** Advanced Computer Architecture 1 (CEPARCO), Integrating Project
 **Group 3:** Alcasid, Aizy; Bilanes, Kendrick; Corpuz, Gerald; Roa, Luis
