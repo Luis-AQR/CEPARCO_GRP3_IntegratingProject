@@ -110,7 +110,7 @@ passage or an unrecognised malware variant.
 
 ---
 
-## Week 11 report (code and checks ready; Colab confirmation pending)
+## Week 11 report
 
 **Milestone:** Add traceback and alignment reconstruction to the CUDA version; compare its output with the C version.
 **Deliverable:** CUDA program that outputs the full alignment, with a correctness comparison against C (`cuda/sw_cuda.cu`, `scripts/check_cuda_week11.py`, `results/week11_cuda_vs_c.txt`).
