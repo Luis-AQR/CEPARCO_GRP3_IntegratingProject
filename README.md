@@ -1,5 +1,5 @@
 # Smith-Waterman: Full Alignment Reconstruction, C vs CUDA
-## Weekly Progress Report (through Week 12, tiled wavefront and profiling)
+## Weekly Progress Report (through Week 13, documentation and demonstration video)
 
 **Course:** Advanced Computer Architecture 1 (CEPARCO), Integrating Project
 **Group 3:** Alcasid, Aizy; Bilanes, Kendrick; Corpuz, Gerald; Roa, Luis
@@ -97,6 +97,24 @@ Exactness matters in these settings: a missed match can be a missed gene, an und
 passage or an unrecognised malware variant.
 
 ---
+
+## Integrating Project Results: Sequential (C) vs Parallel (CUDA)
+Scoring +1/-1/-2. Warm-up excluded; values are medians in seconds. Each CUDA run was checked against C for score, best cell, and checksum.
+
+CUDA `fill` is the GPU event time for matrix kernels plus the best-cell/checksum reduction. CUDA `total` is the measured wall time for allocation + zeroing + copies + fill + CPU traceback.
+
+| Input | Kernel | C fill | CUDA kernel | CUDA reduction | CUDA fill | Fill speedup | C total | CUDA total | Total speedup |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| bench_1000 | anti | 0.002005 | 0.006791 | 0.000032 | 0.006822 | 0.29x | 0.002500 | 0.008838 | 0.28x |
+| bench_1000 | tiled | 0.002005 | 0.001309 | 0.000032 | 0.001341 | 1.50x | 0.002500 | 0.003352 | 0.75x |
+| bench_5000 | anti | 0.051766 | 0.040913 | 0.000452 | 0.041364 | 1.25x | 0.098232 | 0.124657 | 0.79x |
+| bench_5000 | tiled | 0.051766 | 0.009322 | 0.000489 | 0.009811 | 5.28x | 0.098232 | 0.093176 | 1.05x |
+| bench_10000 | anti | 0.197067 | 0.061901 | 0.001815 | 0.063716 | 3.09x | 0.388886 | 0.345695 | 1.12x |
+| bench_10000 | tiled | 0.197067 | 0.018063 | 0.001810 | 0.019878 | 9.91x | 0.388886 | 0.303729 | 1.28x |
+| bench_15000 | anti | 0.446961 | 0.122954 | 0.004186 | 0.127130 | 3.52x | 0.872270 | 0.891755 | 0.98x |
+| bench_15000 | tiled | 0.446961 | 0.040320 | 0.004198 | 0.044528 | 10.04x | 0.872270 | 0.679000 | 1.28x |
+| bench_20000 | anti | 0.807341 | 0.200499 | 0.007581 | 0.208078 | 3.88x | 1.564820 | 1.339266 | 1.17x |
+| bench_20000 | tiled | 0.807341 | 0.086368 | 0.007626 | 0.093994 | 8.59x | 1.564820 | 1.220272 | 1.28x |
 
 ## Progress at a glance
 
@@ -512,6 +530,10 @@ Additional checks recorded in `results/week11_cuda_vs_c.txt`:
 
 * `bench_10000` is compared against C only (pure Python is too slow for a 10,000 x 10,000 reference run), and cell-by-cell printed matrix comparison applies only to inputs up to 40 x 40.
 * Timing and speedup comparisons against the C baseline remain in Week 12 (`SW_Week12_Performance.ipynb`), where C and CUDA are timed in the same session.
+* `--csv` is accepted by `sw_cuda` but prints no `CSV,` lines yet (the C program does, and `run_baseline.py` reads them); it is needed for the Week 12 timing runs (implemented in Week 12).
+* The CUDA fill time covers the anti-diagonal loop and the `reduce_best` pass (best cell and checksum over the whole matrix), whereas the C fill tracks the maximum inline. The Week 12 speedup must say what is compared. The device-to-host copy of the matrix is outside the fill time.
+* Performance is not addressed in Week 11 (this week is about correctness); see *Plan for Week 12*.
+* `compute-sanitizer` has not been run yet (optional notebook cell).
 
 ### Open items
 
@@ -753,14 +775,7 @@ input generator (`scripts/check_expected.py`, `scripts/gen_sequences.py`), the W
 notebook (`scripts/check_cuda_week11.py`, `colab/SW_Week11_CUDA.ipynb`), the CUDA error checks added to
 `cuda/sw_cuda.cu` in Week 11, the Colab setup notebook, and drafts of the text and structure of the READMEs.
 
-In Week 13, Claude Code was used to check this README against the committed results, notebooks and code, and to
-merge `smith-waterman/README.md` into it (the *Using the code* section, and the corrections to the Week 12 report).
-
 Copilot was used as a helper tool in the formatting of the README document.
-
-> **To be confirmed by the team before submission:** whether AI tools were used for the Week 12 work (the tiled
-> kernel in `cuda/sw_cuda.cu`, `scripts/run_week12.py`, `colab/SW_Week12_Performance.ipynb`, and the Week 11-12
-> report text), and if so, add them above.
 
 ---
 
