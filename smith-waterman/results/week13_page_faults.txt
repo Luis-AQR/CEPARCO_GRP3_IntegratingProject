@@ -1,0 +1,42 @@
+# Week 13: page faults during C matrix allocation (sequential C, sw_seq)
+# Purpose: test the Week 9 explanation of the bench_1000 allocation gap
+#          (small matrix reused from the heap, large matrices page-fault every run).
+date: 2026-12-01 (Google Colab session)
+transparent_hugepage: always [madvise] never   (4 KB pages for malloc'd memory)
+tool: GNU time (/usr/bin/time), %R = minor page faults, %M = max resident memory
+
+## Command (Colab %%bash cell, in smith-waterman/)
+[ -x /usr/bin/time ] || apt-get -qq install -y time > /dev/null
+cat /sys/kernel/mm/transparent_hugepage/enabled
+for f in bench_1000 bench_5000 bench_10000; do
+  for r in 1 5; do
+    /usr/bin/time -f "$f  runs=$((r+1))  minor page faults=%R  max memory=%M KB  time=%e s" \
+      ./bin/sw_seq data/$f.fasta --no-matrix --repeat $r --warmup > /dev/null
+  done
+done
+
+## Output (transcribed from the notebook)
+always [madvise] never
+bench_1000  runs=2  minor page faults=2045  max memory=5652 KB  time=0.01 s
+bench_1000  runs=6  minor page faults=2044  max memory=5652 KB  time=0.03 s
+bench_5000  runs=2  minor page faults=48941  max memory=99376 KB  time=0.33 s
+bench_5000  runs=6  minor page faults=146637  max memory=99376 KB  time=0.92 s
+bench_10000  runs=2  minor page faults=195451  max memory=392504 KB  time=0.83 s
+bench_10000  runs=6  minor page faults=586155  max memory=392448 KB  time=2.44 s
+
+## Reading
+runs = warm-up + N timed runs; each run mallocs, zeroes, fills and frees the matrix.
+Extra faults per run = (faults at 6 runs - faults at 2 runs) / 4.
+Pages in one matrix = (M+1) x (N+1) x 4 bytes / 4096.
+
+input         extra faults per run   pages in one matrix
+bench_1000    ~0 (2044 - 2045)       978
+bench_5000    24,424                 24,424
+bench_10000   97,676                 97,677
+
+- bench_5000 and bench_10000 take exactly one page fault per 4 KB page of the matrix in
+  every run: each run gets fresh memory from the OS (above glibc's 32 MB mmap threshold).
+- bench_1000 takes no new page faults after its first two runs (2 x 978 pages + ~90 faults
+  of program start-up = 2,045): its 4 MB block is reused from the heap after the first free.
+- About 97,700 faults in the ~0.19 s allocation step of bench_10000 is about 2 us per fault,
+  the ~2 GB/s fresh-allocation rate seen in the Week 9 and Week 12 timings.
