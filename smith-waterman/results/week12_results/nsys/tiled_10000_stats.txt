@@ -1,0 +1,31 @@
+Generating SQLite file results/week12/nsys/tiled_10000.sqlite from results/week12/nsys/tiled_10000.nsys-rep
+Processing [results/week12/nsys/tiled_10000.sqlite] with [/opt/nvidia/nsight-compute/2025.3.1/host/target-linux-x64/reports/cuda_api_sum.py]... 
+
+ ** CUDA API Summary (cuda_api_sum):
+
+ Time (%)  Total Time (ns)  Num Calls    Avg (ns)      Med (ns)    Min (ns)    Max (ns)    StdDev (ns)            Name         
+ --------  ---------------  ---------  ------------  ------------  ---------  -----------  ------------  ----------------------
+     59.6      188,953,047          5  37,790,609.4      10,438.0      2,844  188,806,859  84,420,666.5  cudaMalloc            
+     27.0       85,611,198          5  17,122,239.6      23,536.0      9,872   85,526,598  38,239,200.5  cudaMemcpy            
+     11.4       35,992,257          2  17,996,128.5  17,996,128.5  2,096,543   33,895,714  22,485,409.5  cudaEventSynchronize  
+      0.9        2,915,393        626       4,657.2       3,947.5      3,532      124,957       5,768.6  cudaLaunchKernel      
+      0.5        1,724,556          1   1,724,556.0   1,724,556.0  1,724,556    1,724,556           0.0  cudaDeviceSynchronize 
+      0.5        1,532,646          5     306,529.2      23,090.0      4,095    1,124,987     483,328.8  cudaFree              
+      0.0           74,644          1      74,644.0      74,644.0     74,644       74,644           0.0  cuLibraryLoadData     
+      0.0           59,053        626          94.3          90.0         82          352          21.3  cuKernelGetName       
+      0.0           49,785          3      16,595.0       5,259.0      2,154       42,372      22,377.5  cudaMemset            
+      0.0           29,940          4       7,485.0       7,809.5      3,063       11,258       3,784.1  cudaEventRecord       
+      0.0           13,271          2       6,635.5       6,635.5        522       12,749       8,645.8  cudaEventCreate       
+      0.0            4,009          2       2,004.5       2,004.5        535        3,474       2,078.2  cudaEventDestroy      
+      0.0            1,675          2         837.5         837.5        669        1,006         238.3  cuLibraryGetKernel    
+      0.0              951          1         951.0         951.0        951          951           0.0  cuModuleGetLoadingMode
+
+Processing [results/week12/nsys/tiled_10000.sqlite] with [/opt/nvidia/nsight-compute/2025.3.1/host/target-linux-x64/reports/cuda_gpu_kern_sum.py]... 
+
+ ** CUDA GPU Kernel Summary (cuda_gpu_kern_sum):
+
+ Time (%)  Total Time (ns)  Instances   Avg (ns)     Med (ns)    Min (ns)   Max (ns)   StdDev (ns)                                            Name                                           
+ --------  ---------------  ---------  -----------  -----------  ---------  ---------  -----------  -----------------------------------------------------------------------------------------
+     94.5       36,232,467        625     57,971.9     53,759.0     15,904     95,966     19,680.1  fill_tile_wave(const char *, const char *, int, int, int, int, int, int *, int, int, int)
+      5.5        2,094,127          1  2,094,127.0  2,094,127.0  2,094,127  2,094,127          0.0  reduce_best(const int *, unsigned long, unsigned long long *, unsigned long long *)      
+
