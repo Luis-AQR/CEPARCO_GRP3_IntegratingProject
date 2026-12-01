@@ -105,10 +105,10 @@ passage or an unrecognised malware variant.
 | 7 | Finalise scoring parameters and test sequences; set up Colab notebook and GitHub repository | **Done** - Colab confirmed; merged into `main` |
 | **8** | Sequential C: input reading, matrix filling, score tracking | **Done** (see *Week 8 report*) - C output matches the Python reference on all 6 inputs checked |
 | 9 | C traceback; record baseline execution times | **Done** - C traceback verified against the Python reference; baseline times recorded on Colab (T4 session, 13 Nov 2026), and the Colab correctness and sanitizer checks passed (see *Week 9 report*) |
-| 10 | Mid-project demo: C baseline + working CUDA matrix filling | Working CUDA matrix fill **done** - the team's Colab run of `sw_cuda` reproduces the C score, cell, range, counts and checksum on all three benchmarks (recorded in the *Week 11 report*; no separate Week 10 report was written) |
+| 10 | Mid-project demo: C baseline + working CUDA matrix filling | **Done** - demo presented ([video](https://drive.google.com/file/d/1oX8Yn2ChGQtHUBQ02EoN5NlSAoPRj2Sp/view?usp=sharing), [slides](https://canva.link/hcmo1tbl0zlwjjb); copies in the repository root as `[CEPARCO] Group 3 Mid-project demo.mp4` / `.pdf`). The team's Colab run of `sw_cuda` reproduces the C score, cell, range, counts and checksum on all three benchmarks (recorded in the *Week 11 report*; no separate Week 10 report was written) |
 | 11 | CUDA traceback and alignment reconstruction; compare with C | **Done** - Colab run confirmed (30 Nov 2026, Tesla T4) and recorded in `results/week11_cuda_vs_c.txt`: all 7 default and 4 custom-scoring comparisons passed, the 46,000-base limit failed with exit code 1, and `compute-sanitizer` reported 0 errors / 0 hazards (see *Week 11 report*) |
 | **12** | Larger inputs, `nsys` profiling, speedup; tiled wavefront if launch overhead is high | **Done** - Colab run completed (1 Dec 2026, Tesla T4) and recorded in `results/week12/`: 32 x 32 tiled wavefront (`fill_tile_wave`) achieves up to **10.20x** fill speedup (`15k`) and **1.32x** end-to-end speedup over sequential C, and `nsys` confirms a **40.7x** drop in host `cudaLaunchKernel` API time on `bench_10000` (see *Week 12 report*) |
-| 13 | Documentation and demo | Not started |
+| 13 | Documentation and demo | **In progress** - root and `smith-waterman/` READMEs merged into this one file |
 
 ---
 
@@ -196,8 +196,9 @@ Recorded separately in `results/week12/nsys/` so profiler overhead does not affe
 
 - [x] Run `SW_Week12_Performance.ipynb` on a GPU runtime (1 Dec 2026, Tesla T4): Week 7–11 checks passed, `run_week12.py` verified C/CUDA parity across `1k`–`20k` for both `anti` and `tiled`, and `results/week12/week12_cuda.csv`, `week12_cuda.md`, and `nsys` profiles were generated.
 - [x] Fill the results table above and write a reading of the `nsys` reports (`anti` vs `tiled` on `bench_10000`).
-- [ ] Commit `results/week12/` (timing tables, raw CSV, session baseline, and `nsys` reports) and updated `README.md`.
-- [ ] Merge the Week 12 branch (`build/week12-tiled-profiling`) into `main`.
+- [x] Commit `results/week12/` (timing tables, raw CSV, session baseline, and `nsys` reports) and updated `README.md`.
+- [x] Merge the Week 12 branch (`build/week12-tiled-profiling`) into `main` (PR #4, 1 Dec 2026).
+- [ ] Run `compute-sanitizer` (`memcheck`, `racecheck`) on `--kernel tiled`.
 
 ### Plan for Week 13
 
@@ -298,8 +299,8 @@ Additional checks recorded in `results/week11_cuda_vs_c.txt`:
 ### Open items
 
 - [x] Colab run of `SW_Week11_CUDA.ipynb` (30 Nov 2026; Tesla T4 15360 MiB, driver 580.82.07, CUDA 13.0 / `nvcc` V13.0.88, `gcc 13.3.0`, Python 3.13.16): `check_cuda_week11.py --all` passed all 7 default and 4 custom-scoring cases, the 46,000-base length limit exited with code 1 on both binaries, and `compute-sanitizer` reported 0 errors (`memcheck`) and 0 hazards (`racecheck`).
-- [ ] Commit `cuda/sw_cuda.cu` (Week 11 version), `scripts/check_cuda_week11.py`, `colab/SW_Week11_CUDA.ipynb` and `results/week11_cuda_vs_c.txt`.
-- [ ] Merge the Week 11 branch into `main`.
+- [x] Commit `cuda/sw_cuda.cu` (Week 11 version), `scripts/check_cuda_week11.py`, `colab/SW_Week11_CUDA.ipynb` and `results/week11_cuda_vs_c.txt`.
+- [x] Merge the Week 11 branch into `main` (through the Week 12 branch, PR #4, 1 Dec 2026).
 
 ### Reproducing the Week 11 checks
 
@@ -501,11 +502,11 @@ were recorded this week (planned for Week 9).
 
 ### Open items
 
-- [ ] Run `check_c_week8.py` on Windows with your compiler and confirm it ends with `All C results match the reference.`
-- [ ] Compile and run `sw_seq` on Colab (step 7 of the notebook); the Week 8 results above were produced locally
+- [ ] Optional (development only): run `check_c_week8.py` on Windows with your compiler and confirm it ends with `All C results match the reference.`
+- [x] Compile and run `sw_seq` on Colab: done in the Week 9 Colab session, where `check_c_week8.py --all` passed (see the *Week 9 report*)
 - [x] Merge the Week 7 and Week 8 branches into `main` (done, both are in `main`)
 - [ ] Update Figures 7 and 8 in the proposal (H(4,2) = 1)
-- [ ] Move the 23 MB pitch video out of the repository (`git rm --cached "CEPARCO Integrating Project Pitch.mp4"`) and link it here: `<video link>`
+- [ ] Optional: move the 23 MB pitch video out of the repository (`git rm --cached "proposal/CEPARCO Integrating Project Pitch.mp4"`) and link it here instead; it is currently kept under `proposal/`
 
 ### Plan for Week 9
 
@@ -591,14 +592,14 @@ Expected score matrix for `test_paper.fasta`:
 | 4 small inputs vs hand-derived scores, coordinates, alignments, and the full worked-example matrix (`check_expected.py`) | local, Python 3 | pass |
 | `check_expected.py` fails when a parameter is changed (gap 2 -> 1) | local | fails (as intended) |
 | 3 benchmark files regenerate identically from seed 1 | Google Colab | pass (`identical` x 3) |
-| `check_expected.py` on Colab | Google Colab | **to confirm** |
-| CUDA smoke test prints `-> OK` | Google Colab | **to confirm** |
+| `check_expected.py` on Colab | Google Colab | pass (12 Nov 2026) |
+| CUDA smoke test prints `-> OK` | Google Colab | pass (12 Nov 2026) |
 
 ### Issues found and how they were resolved
 
 1. **Error in the proposal's Figure 7.** The figure shows 0 at H(4,2); the correct value is **1** (a[4] = T matches b[2] = T and H(3,1) = 0). The maximum score and the `GCT` alignment are unaffected. *Action:* correct Figures 7 and 8 in the proposal; the matrix above is the corrected one.
 2. **Colab notebook bug.** The benchmark-regeneration cell used a `for` loop with `!` shell commands; Colab did not expand the loop variable, so the generator received an empty `--length` and every file was wrongly reported as `DIFFERENT`. *Fix:* the cell is now a `%%bash` cell; all three files report `identical`.
-3. **Repository layout.** The project folder was copied into the repository as `smith-waterman/smith-waterman/`, so `scripts/check_expected.py` was not found from the clone root. *Fix:* the notebook now locates the project root automatically. *Recommended:* flatten the layout so `data/`, `scripts/`, `colab/` sit at the repository root.
+3. **Repository layout.** The project folder was copied into the repository as `smith-waterman/smith-waterman/`, so `scripts/check_expected.py` was not found from the clone root. *Fix:* the notebook now locates the project root automatically, and the extra level was later removed: the code now sits in a single `smith-waterman/` folder.
 
 ### Open items to close Week 7
 
@@ -606,7 +607,7 @@ Expected score matrix for `test_paper.fasta`:
 - [x] `check_expected.py` prints `All checks passed.` and the CUDA smoke test prints `-> OK` on Colab
 - [x] Merge `build/week7-requirements` into `main` (done)
 - [ ] Update Figures 7 and 8 in the proposal (H(4,2) = 1)
-- [ ] Optional: flatten the repository layout
+- [x] Remove the doubled `smith-waterman/smith-waterman/` folder (the code is now in `smith-waterman/`)
 
 ### Risks and notes
 
