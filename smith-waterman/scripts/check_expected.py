@@ -65,7 +65,7 @@ def smith_waterman(a, b):
     return H, best, (bi, bj), start, al_a, al_b
 
 
-# Values derived by hand from the recurrence (see README: "Test sequences" under week 7).
+# Values derived by hand from the recurrence (see the root README: "Test sequences and expected results").
 EXPECTED = {
     "test_paper.fasta": dict(
         score=3, end=(4, 5), start=(2, 3), a="GCT", b="GCT",
