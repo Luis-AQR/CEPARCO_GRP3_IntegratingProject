@@ -104,7 +104,7 @@ passage or an unrecognised malware variant.
 | **8** | Sequential C: input reading, matrix filling, score tracking | **Done** (see *Week 8 report*) - C output matches the Python reference on all 6 inputs checked |
 | 9 | C traceback; record baseline execution times | **Done** - C traceback verified against the Python reference; baseline times recorded on Colab (T4 session, 13 Nov 2026), and the Colab correctness and sanitizer checks passed (see *Week 9 report*) |
 | 10 | Mid-project demo: C baseline + working CUDA matrix filling | Working CUDA matrix fill **done** - the team's Colab run of `sw_cuda` reproduces the C score, cell, range, counts and checksum on all three benchmarks (recorded in the *Week 11 report*; no separate Week 10 report was written) |
-| **11** | CUDA traceback and alignment reconstruction; compare with C | **Code and checks ready; Colab confirmation pending** - most of the milestone was already implemented in Weeks 8-10 (see *Week 11 report*); Week 11 added the C-vs-CUDA comparison script, CUDA error checks and the Week 11 notebook |
+| **11** | CUDA traceback and alignment reconstruction; compare with C | **Code and checks performed; Colab confirmed** - most of the milestone was already implemented in Weeks 8-10 (see *Week 11 report*); Week 11 added the C-vs-CUDA comparison script, CUDA error checks and the Week 11 notebook |
 | 12 | Larger inputs, `nsys` profiling, speedup; tiled wavefront if launch overhead is high | Not started |
 | 13 | Documentation and demo | Not started |
 
